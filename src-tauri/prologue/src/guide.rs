@@ -71,7 +71,14 @@ pub fn render_text(review: &Review, guide: &Guide, summary: Option<&DiffSummary>
         // Titles, summaries, and file paths are untrusted (LLM-generated or
         // from the branch) — like every renderer, this returns them raw and
         // main's print_text boundary strips terminal escapes on the way out.
-        writeln!(out, "\n{:0width$}/{:0width$} {}", index + 1, total, section.title).unwrap();
+        writeln!(
+            out,
+            "\n{:0width$}/{:0width$} {}",
+            index + 1,
+            total,
+            section.title
+        )
+        .unwrap();
         for line in section.summary.lines() {
             if line.is_empty() {
                 out.push('\n');
@@ -96,7 +103,12 @@ fn file_line(path: &str, summary: Option<&DiffSummary>) -> String {
     if file.binary {
         return format!("{} {path} (binary)", status_char(file));
     }
-    format!("{} {path} +{} -{}", status_char(file), file.additions, file.deletions)
+    format!(
+        "{} {path} +{} -{}",
+        status_char(file),
+        file.additions,
+        file.deletions
+    )
 }
 
 fn status_char(file: &FileSummary) -> char {
@@ -122,13 +134,20 @@ mod tests {
     fn seeded(dir: &tempfile::TempDir) -> (Connection, FixtureRepo, Review, Guide) {
         let conn = test_db(dir);
         let fixture = FixtureRepo::standard_review_fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let summary =
-            diff::get_diff_summary(&DiffSpec::from(&review), false).unwrap();
-        let fingerprints: BTreeMap<String, String> =
-            summary.files.iter().map(|f| (f.path.clone(), f.fingerprint.clone())).collect();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let summary = diff::get_diff_summary(&DiffSpec::from(&review), false).unwrap();
+        let fingerprints: BTreeMap<String, String> = summary
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.fingerprint.clone()))
+            .collect();
         let guide = save_guide_impl(
             &conn,
             &NewGuide {
@@ -174,12 +193,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = FixtureRepo::standard_review_fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         let err = find_guide(&conn, &review).unwrap_err();
-        assert!(err.contains(&format!("No guide for review {}", review.id)), "{err}");
+        assert!(
+            err.contains(&format!("No guide for review {}", review.id)),
+            "{err}"
+        );
         assert!(err.contains("feature vs main, committed"), "{err}");
         assert!(err.contains("Prologue app"), "{err}");
     }
@@ -191,12 +218,21 @@ mod tests {
 
         let summary = current_summary(&review).expect("fixture diff computes");
         let text = render_text(&review, &guide, Some(&summary));
-        assert!(text.contains("feature vs main (committed, active)"), "{text}");
-        assert!(text.contains("Guide: 2 section(s), 2 file(s) — model claude-test"), "{text}");
+        assert!(
+            text.contains("feature vs main (committed, active)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Guide: 2 section(s), 2 file(s) — model claude-test"),
+            "{text}"
+        );
         assert!(text.contains("01/02 Core change"), "{text}");
         assert!(text.contains("02/02 Cleanup"), "{text}");
         // Summary prose is indented, blank lines preserved.
-        assert!(text.contains("  Replaces line 6 of the code.\n\n  Two lines now.\n"), "{text}");
+        assert!(
+            text.contains("  Replaces line 6 of the code.\n\n  Two lines now.\n"),
+            "{text}"
+        );
         // The standard fixture: code.txt +2 -1 (modified), d.txt deleted.
         assert!(text.contains("  M code.txt +2 -1"), "{text}");
         assert!(text.contains("  D d.txt +0 -2"), "{text}");

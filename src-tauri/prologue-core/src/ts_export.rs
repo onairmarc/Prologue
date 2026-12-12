@@ -64,8 +64,7 @@ mod tests {
     #[test]
     fn generated_ipc_types_are_current() {
         let expected = super::bindings();
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/generated/ipc-types.ts");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/generated/ipc-types.ts");
         let current = std::fs::read_to_string(&path).unwrap_or_default();
         if current != expected {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

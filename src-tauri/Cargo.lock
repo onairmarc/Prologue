@@ -3579,6 +3579,7 @@ name = "prologue-core"
 version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
+ "dirs",
  "git2",
  "prologue-core",
  "rusqlite",

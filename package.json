@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:bridge": "tauri dev --features mcp-bridge --config src-tauri/tauri.mcp-bridge.conf.json",
-    "build": "tsc && NODE_ENV=production vite build",
+    "build": "tsc && bash -c \"NODE_ENV=production vite build\"",
     "preview": "vite preview",
     "test": "vitest run",
     "generate:ipc": "cd src-tauri && cargo test -p prologue-core --lib generated_ipc && cargo test -p prologue-runtime --lib generated_events",

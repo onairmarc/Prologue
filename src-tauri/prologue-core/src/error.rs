@@ -33,8 +33,16 @@ impl fmt::Display for CoreError {
             CoreError::SelectionCrossesHunks => {
                 f.write_str("A comment selection cannot cross hunk boundaries")
             }
-            CoreError::NoDiffLines { path, start, end, side } => {
-                write!(f, "No diff lines at {path}:{start}-{end} ({side}) to comment on")
+            CoreError::NoDiffLines {
+                path,
+                start,
+                end,
+                side,
+            } => {
+                write!(
+                    f,
+                    "No diff lines at {path}:{start}-{end} ({side}) to comment on"
+                )
             }
             CoreError::Other(message) => f.write_str(message),
         }

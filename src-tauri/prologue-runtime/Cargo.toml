@@ -16,3 +16,8 @@ tempfile = "3"
 # FixtureRepo for the watcher's ignore-filter tests; the testutil feature
 # only ever ships in test builds.
 prologue-core = { path = "../prologue-core", features = ["testutil"] }
+
+[[test]]
+name = "guide-test-fixture"
+path = "tests/guide_fixture.rs"
+harness = false

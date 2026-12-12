@@ -69,7 +69,11 @@ impl AmpSink {
             amp_sends::fail_send(&*db.lock()?, &send_id)?;
             return Err(e);
         }
-        Ok(SendResult { send_id, count: comment_ids.len(), comment_ids })
+        Ok(SendResult {
+            send_id,
+            count: comment_ids.len(),
+            comment_ids,
+        })
     }
 
     /// POST and log the outcome; Err unless 2xx. Neither the log nor the
@@ -85,11 +89,15 @@ impl AmpSink {
                 let status = res.status().as_u16();
                 let body = res.body_mut().read_to_string().unwrap_or_default();
                 let short: String = body.trim().chars().take(200).collect();
-                eprintln!("prologue-server: Send to Amp {send_id}: webhook answered {status} {short:?}");
+                eprintln!(
+                    "prologue-server: Send to Amp {send_id}: webhook answered {status} {short:?}"
+                );
                 if (200..300).contains(&status) {
                     Ok(())
                 } else {
-                    Err(format!("Amp did not accept {what} (HTTP {status}). Try again."))
+                    Err(format!(
+                        "Amp did not accept {what} (HTTP {status}). Try again."
+                    ))
                 }
             }
             Err(e) => {
@@ -174,7 +182,11 @@ impl AmpSink {
     /// Ask the plugin to add [`PLUGIN_UPDATE_MESSAGE`] to the thread. The
     /// payload names only the request; the plugin writes the message itself.
     pub fn request_plugin_update(&self) -> Result<(), String> {
-        self.post("plugin update", "the update request", &json!({ "type": "update-plugin", "threadID": self.thread_id }))
+        self.post(
+            "plugin update",
+            "the update request",
+            &json!({ "type": "update-plugin", "threadID": self.thread_id }),
+        )
     }
 }
 
@@ -193,7 +205,10 @@ mod tests {
     /// A one-shot HTTP sink answering `status`; returns the request body.
     fn sink(status: u16) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/hook/secret-token", listener.local_addr().unwrap());
+        let url = format!(
+            "http://{}/hook/secret-token",
+            listener.local_addr().unwrap()
+        );
         let handle = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream);
@@ -244,7 +259,10 @@ mod tests {
     }
 
     fn state(db: &Db, id: &str) -> SendState {
-        amp_sends::get_send(&db.lock().unwrap(), id).unwrap().unwrap().state
+        amp_sends::get_send(&db.lock().unwrap(), id)
+            .unwrap()
+            .unwrap()
+            .state
     }
 
     /// An accepted POST leaves the send `sending` (not sent) until the
@@ -256,7 +274,9 @@ mod tests {
         let amp = AmpSink::new(url, "T-123".to_owned());
         let recorded = std::cell::Cell::new(false);
 
-        let result = amp.send(&db, "/r", "main", review, || recorded.set(true)).unwrap();
+        let result = amp
+            .send(&db, "/r", "main", review, || recorded.set(true))
+            .unwrap();
         let body: serde_json::Value = serde_json::from_str(&server.join().unwrap()).unwrap();
         assert_eq!(
             body,
@@ -280,7 +300,10 @@ mod tests {
         let amp = AmpSink::new(url, "T-1".to_owned());
         let err = amp.send(&db, "/r", "main", review, || {}).unwrap_err();
         server.join().unwrap();
-        assert!(err.contains("500") && !err.contains("secret-token"), "{err}");
+        assert!(
+            err.contains("500") && !err.contains("secret-token"),
+            "{err}"
+        );
         let sends = amp_sends::list_sends(&db.lock().unwrap(), review).unwrap();
         assert_eq!(sends[0].state, SendState::Failed);
         // The same comments can go again.
@@ -298,7 +321,8 @@ mod tests {
              prologue-review skill to work through them, reply to each with the prologue CLI, \
              then give me a short summary."
         );
-        assert!(handoff_message("/r", &[7]).starts_with("You have 1 open review comments in Prologue (C7) for /r."));
+        assert!(handoff_message("/r", &[7])
+            .starts_with("You have 1 open review comments in Prologue (C7) for /r."));
     }
 
     #[test]
@@ -309,7 +333,9 @@ mod tests {
         import_legacy_sent(&db, &path).unwrap();
         import_legacy_sent(&db, &dir.path().join("missing.json")).unwrap();
         let (url, server) = sink(200);
-        let result = AmpSink::new(url, "T".to_owned()).send(&db, "/r", "main", review, || {}).unwrap();
+        let result = AmpSink::new(url, "T".to_owned())
+            .send(&db, "/r", "main", review, || {})
+            .unwrap();
         server.join().unwrap();
         assert_eq!(result.comment_ids, vec!["C4"]);
     }

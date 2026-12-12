@@ -16,9 +16,9 @@ use crate::diff::{self, DiffMode, DiffSpec};
 pub use crate::anchor::CodeAnchor;
 pub use crate::comment::{
     comment_count, create_comment_impl, delete_comment_impl, get_comment, list_comments_impl,
-    reanchor_comments_impl, reanchor_comments_in, resolve_threads, resolve_threads_with, stored_threads,
-    try_create_comment, update_comment_impl, update_comment_state_impl, Comment, CommentLevel,
-    CommentState, NewComment, ReanchorResult, Thread,
+    reanchor_comments_impl, reanchor_comments_in, resolve_threads, resolve_threads_with,
+    stored_threads, try_create_comment, update_comment_impl, update_comment_state_impl, Comment,
+    CommentLevel, CommentState, NewComment, ReanchorResult, Thread,
 };
 pub use crate::diff::CommentSide;
 
@@ -193,18 +193,20 @@ pub fn find_review(conn: &Connection, id: i64) -> Result<Option<Review>, String>
     )
     .optional()
     .map_err(db_err)?
-    .map(|(id, repo_path, branch, base_ref, mode, status, created_at, updated_at)| {
-        Ok(Review {
-            id,
-            repo_path,
-            branch,
-            base_ref,
-            mode: DiffMode::parse(&mode)?,
-            status: ReviewStatus::parse(&status)?,
-            created_at,
-            updated_at,
-        })
-    })
+    .map(
+        |(id, repo_path, branch, base_ref, mode, status, created_at, updated_at)| {
+            Ok(Review {
+                id,
+                repo_path,
+                branch,
+                base_ref,
+                mode: DiffMode::parse(&mode)?,
+                status: ReviewStatus::parse(&status)?,
+                created_at,
+                updated_at,
+            })
+        },
+    )
     .transpose()
 }
 
@@ -220,7 +222,11 @@ pub fn get_review(conn: &Connection, id: i64) -> Result<Review, String> {
 /// runs through.
 pub(crate) fn ensure_review_active(conn: &Connection, review_id: i64) -> Result<(), String> {
     let status: Option<String> = conn
-        .query_row("SELECT status FROM reviews WHERE id = ?1", [review_id], |r| r.get(0))
+        .query_row(
+            "SELECT status FROM reviews WHERE id = ?1",
+            [review_id],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(db_err)?;
     match status.as_deref() {
@@ -299,7 +305,8 @@ fn stale_reason(repo: &Repository, branch: &str, base_ref: &str) -> Option<Stale
             .graph_descendant_of(base_tip.id(), branch_tip.id())
             .unwrap_or(false);
     let in_progress = || {
-        repo.head().is_ok_and(|h| h.is_branch() && h.shorthand() == Some(branch))
+        repo.head()
+            .is_ok_and(|h| h.is_branch() && h.shorthand() == Some(branch))
             && crate::repo::has_uncommitted_changes(repo)
     };
     (merged && !in_progress()).then_some(StaleReason::Merged)
@@ -375,7 +382,9 @@ pub fn archive_stale_reviews_impl(
         )
         .map_err(db_err)?;
     let active: Vec<(i64, String, String)> = stmt
-        .query_map([canonical.as_str(), repo_path], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([canonical.as_str(), repo_path], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
@@ -414,7 +423,9 @@ pub fn list_archived_reviews_impl(
         )
         .map_err(db_err)?;
     let rows: Vec<(i64, i64)> = stmt
-        .query_map([canonical.as_str(), repo_path], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([canonical.as_str(), repo_path], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(db_err)?;
@@ -442,9 +453,7 @@ pub fn list_reviews_impl(
     if !include_archived {
         sql.push_str(" AND status = 'active'");
     }
-    sql.push_str(
-        " ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, id DESC",
-    );
+    sql.push_str(" ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC, id DESC");
     let mut stmt = conn.prepare(&sql).map_err(db_err)?;
     let ids: Vec<i64> = stmt
         .query_map(rusqlite::params_from_iter(repo_path), |r| r.get(0))
@@ -630,9 +639,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
 
-        let created =
-            open_review_impl(&conn, "/repo", "feature", "origin/main", DiffMode::Committed)
-                .unwrap();
+        let created = open_review_impl(
+            &conn,
+            "/repo",
+            "feature",
+            "origin/main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         assert_eq!(created.status, ReviewStatus::Active);
         assert_eq!(created.base_ref, "origin/main");
 
@@ -656,23 +670,37 @@ mod tests {
         let conn = test_db(&dir);
         let fixture = fixture();
         let link = dir.path().join("repo-link");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(fixture.dir.path(), &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(fixture.dir.path(), &link).unwrap();
         let link_path = link.to_string_lossy().into_owned();
 
-        let via_real =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let via_real = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let via_link =
             open_review_impl(&conn, &link_path, "feature", "main", DiffMode::Committed).unwrap();
-        assert_eq!(via_link.id, via_real.id, "one review per physical repo+branch");
+        assert_eq!(
+            via_link.id, via_real.id,
+            "one review per physical repo+branch"
+        );
         // Both spellings store the same canonical path.
         assert_eq!(via_link.repo_path, via_real.repo_path);
 
         // Reads resolve through either spelling as well.
-        let by_link = find_active_review_impl(&conn, &link_path, "feature").unwrap().unwrap();
+        let by_link = find_active_review_impl(&conn, &link_path, "feature")
+            .unwrap()
+            .unwrap();
         assert_eq!(by_link.id, via_real.id);
-        let by_real =
-            find_active_review_impl(&conn, &fixture.path(), "feature").unwrap().unwrap();
+        let by_real = find_active_review_impl(&conn, &fixture.path(), "feature")
+            .unwrap()
+            .unwrap();
         assert_eq!(by_real.id, via_real.id);
     }
 
@@ -685,7 +713,10 @@ mod tests {
         let conn = test_db(&dir);
         let fixture = fixture();
         let link = dir.path().join("repo-link");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(fixture.dir.path(), &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(fixture.dir.path(), &link).unwrap();
         let link_path = link.to_string_lossy().into_owned();
 
         // A pre-canonicalization row, stored under the symlinked spelling.
@@ -698,15 +729,25 @@ mod tests {
 
         let resumed =
             open_review_impl(&conn, &link_path, "feature", "main", DiffMode::Committed).unwrap();
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 1, "the legacy row is resumed, not duplicated");
-        assert_eq!(resumed.repo_path, canonical_repo_path(&link_path), "path converged");
+        assert_eq!(
+            resumed.repo_path,
+            canonical_repo_path(&link_path),
+            "path converged"
+        );
 
         // After adoption the real spelling reaches the same review too.
-        let via_real =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let via_real = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         assert_eq!(via_real.id, resumed.id);
     }
 
@@ -715,9 +756,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         // Not merged yet: nothing to archive.
         let none = archive_stale_reviews_impl(&conn, &fixture.repo, &fixture.path()).unwrap();
@@ -740,12 +786,22 @@ mod tests {
         let conn = test_db(&dir);
         let fixture = fixture();
         // A side branch that is reviewed, then deleted (HEAD stays on feature).
-        fixture.repo
-            .branch("doomed", &fixture.repo.head().unwrap().peel_to_commit().unwrap(), false)
+        fixture
+            .repo
+            .branch(
+                "doomed",
+                &fixture.repo.head().unwrap().peel_to_commit().unwrap(),
+                false,
+            )
             .unwrap();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "doomed", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "doomed",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         fixture.delete_branch("doomed");
         let archived = archive_stale_reviews_impl(&conn, &fixture.repo, &fixture.path()).unwrap();
@@ -757,8 +813,13 @@ mod tests {
     fn fresh_and_remote_branches_are_not_stale() {
         let fixture = fixture();
         // Equal tips (fresh branch off its base) must not read as merged.
-        fixture.repo
-            .branch("fresh", &fixture.repo.head().unwrap().peel_to_commit().unwrap(), false)
+        fixture
+            .repo
+            .branch(
+                "fresh",
+                &fixture.repo.head().unwrap().peel_to_commit().unwrap(),
+                false,
+            )
             .unwrap();
         assert_eq!(stale_reason(&fixture.repo, "fresh", "feature"), None);
         // Remote-tracking branch names resolve through the remote lookup.
@@ -786,7 +847,14 @@ mod tests {
         fixture.stage(&["b.txt"]);
         fixture.commit("b");
         fixture.create_branch("agent");
-        fixture.repo.branch("idle", &fixture.repo.head().unwrap().peel_to_commit().unwrap(), false).unwrap();
+        fixture
+            .repo
+            .branch(
+                "idle",
+                &fixture.repo.head().unwrap().peel_to_commit().unwrap(),
+                false,
+            )
+            .unwrap();
         fixture.checkout("main");
         fixture.commit_file("a.txt", "one\ntwo\n", "production moves on");
         fixture.checkout("agent");
@@ -796,10 +864,17 @@ mod tests {
         };
 
         // Control: nothing in the working tree, so it is merged.
-        assert_eq!(stale_reason(&fixture.repo, "agent", "main"), Some(StaleReason::Merged));
+        assert_eq!(
+            stale_reason(&fixture.repo, "agent", "main"),
+            Some(StaleReason::Merged)
+        );
 
         fixture.write("loose.txt", "untracked\n");
-        assert_eq!(stale_reason(&fixture.repo, "agent", "main"), None, "untracked alone");
+        assert_eq!(
+            stale_reason(&fixture.repo, "agent", "main"),
+            None,
+            "untracked alone"
+        );
         fixture.write("b.txt", "keep\nedited\n");
         fixture.write("new.txt", "intent\n");
         let git = std::process::Command::new("git")
@@ -811,16 +886,36 @@ mod tests {
         for mode in [DiffMode::Committed, DiffMode::Staged, DiffMode::All] {
             let opened = open(mode);
             assert!(!opened.branch_merged, "{mode:?}");
-            assert_eq!(opened.review.unwrap().status, ReviewStatus::Active, "{mode:?}");
+            assert_eq!(
+                opened.review.unwrap().status,
+                ReviewStatus::Active,
+                "{mode:?}"
+            );
         }
-        assert!(archive_stale_reviews_impl(&conn, &fixture.repo, &fixture.path()).unwrap().is_empty());
+        assert!(
+            archive_stale_reviews_impl(&conn, &fixture.repo, &fixture.path())
+                .unwrap()
+                .is_empty()
+        );
         // Another branch behind the base is merged whatever this tree holds.
-        assert_eq!(stale_reason(&fixture.repo, "idle", "main"), Some(StaleReason::Merged));
+        assert_eq!(
+            stale_reason(&fixture.repo, "idle", "main"),
+            Some(StaleReason::Merged)
+        );
 
         let files = |mode| {
-            let spec = DiffSpec { repo_path: fixture.path(), base: "main".into(), head: "agent".into(), mode };
+            let spec = DiffSpec {
+                repo_path: fixture.path(),
+                base: "main".into(),
+                head: "agent".into(),
+                mode,
+            };
             let summary = diff::get_diff_summary(&spec, false).unwrap();
-            summary.files.into_iter().map(|f| f.path).collect::<Vec<_>>()
+            summary
+                .files
+                .into_iter()
+                .map(|f| f.path)
+                .collect::<Vec<_>>()
         };
         assert_eq!(files(DiffMode::All), vec!["b.txt", "loose.txt", "new.txt"]);
         assert_eq!(files(DiffMode::Staged), vec!["new.txt"]);
@@ -913,13 +1008,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let comment = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "hm"));
-        create(&conn, &fixture, line_comment(review.id, "code.txt", CommentSide::New, 6, 7));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let comment = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "hm"),
+        );
+        create(
+            &conn,
+            &fixture,
+            line_comment(review.id, "code.txt", CommentSide::New, 6, 7),
+        );
 
-        assert!(list_archived_reviews_impl(&conn, &fixture.path()).unwrap().is_empty());
+        assert!(list_archived_reviews_impl(&conn, &fixture.path())
+            .unwrap()
+            .is_empty());
         archive_review(&conn, review.id).unwrap();
 
         let listed = list_archived_reviews_impl(&conn, &fixture.path()).unwrap();
@@ -933,8 +1043,7 @@ mod tests {
         assert!(err.contains("read-only"), "{err}");
         let err = delete_comment_impl(&conn, comment.id).unwrap_err();
         assert!(err.contains("read-only"), "{err}");
-        let err =
-            update_comment_state_impl(&conn, comment.id, CommentState::Resolved).unwrap_err();
+        let err = update_comment_state_impl(&conn, comment.id, CommentState::Resolved).unwrap_err();
         assert!(err.contains("read-only"), "{err}");
         let err = create_comment_impl(
             &conn,
@@ -976,42 +1085,64 @@ mod tests {
     fn find_active_review_reads_without_creating() {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
-        assert_eq!(find_active_review_impl(&conn, "/repo", "feature").unwrap().map(|r| r.id), None);
+        assert_eq!(
+            find_active_review_impl(&conn, "/repo", "feature")
+                .unwrap()
+                .map(|r| r.id),
+            None
+        );
         // The miss above must not have created anything.
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 0);
 
-        let review = open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
-        let found = find_active_review_impl(&conn, "/repo", "feature").unwrap().unwrap();
+        let review =
+            open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
+        let found = find_active_review_impl(&conn, "/repo", "feature")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, review.id);
 
         // Archived reviews are not "active".
         archive_review(&conn, review.id).unwrap();
-        assert!(find_active_review_impl(&conn, "/repo", "feature").unwrap().is_none());
+        assert!(find_active_review_impl(&conn, "/repo", "feature")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
     fn reviewed_files_round_trip_and_upsert() {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
-        let review = open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
+        let review =
+            open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
 
-        assert!(list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER).unwrap().is_empty());
+        assert!(list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER)
+            .unwrap()
+            .is_empty());
 
-        let marked = mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644").unwrap();
+        let marked =
+            mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644")
+                .unwrap();
         assert_eq!(marked.file_path, "src/a.rs");
         assert_eq!(marked.fingerprint, "aaa:bbb:644");
-        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/b.rs", "ccc:ddd:644").unwrap();
+        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/b.rs", "ccc:ddd:644")
+            .unwrap();
 
         let listed = list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER).unwrap();
         assert_eq!(
-            listed.iter().map(|f| f.file_path.as_str()).collect::<Vec<_>>(),
+            listed
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
             vec!["src/a.rs", "src/b.rs"]
         );
 
         // Re-marking (a "changed since review" file) replaces the fingerprint.
-        let remarked = mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:eee:644").unwrap();
+        let remarked =
+            mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:eee:644")
+                .unwrap();
         assert_eq!(remarked.fingerprint, "aaa:eee:644");
         let listed = list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER).unwrap();
         assert_eq!(listed.len(), 2);
@@ -1022,11 +1153,15 @@ mod tests {
     fn unmark_file_reviewed_deletes_and_is_idempotent() {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
-        let review = open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
-        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644").unwrap();
+        let review =
+            open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
+        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644")
+            .unwrap();
 
         unmark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs").unwrap();
-        assert!(list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER).unwrap().is_empty());
+        assert!(list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER)
+            .unwrap()
+            .is_empty());
         // Unmarking again (or a never-marked path) is not an error.
         unmark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs").unwrap();
         unmark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "never-marked.rs").unwrap();
@@ -1036,16 +1171,26 @@ mod tests {
     fn reviewed_file_writes_are_rejected_on_archived_reviews() {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
-        let review = open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
-        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644").unwrap();
+        let review =
+            open_review_impl(&conn, "/repo", "feature", "main", DiffMode::Committed).unwrap();
+        mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644")
+            .unwrap();
         archive_review(&conn, review.id).unwrap();
 
-        let err = mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/b.rs", "ccc:ddd:644").unwrap_err();
+        let err =
+            mark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/b.rs", "ccc:ddd:644")
+                .unwrap_err();
         assert!(err.contains("read-only"), "{err}");
-        let err = unmark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs").unwrap_err();
+        let err =
+            unmark_file_reviewed_impl(&conn, review.id, LOCAL_REVIEWER, "src/a.rs").unwrap_err();
         assert!(err.contains("read-only"), "{err}");
         // Reads still work on archived reviews.
-        assert_eq!(list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER).unwrap().len(), 1);
+        assert_eq!(
+            list_reviewed_files_impl(&conn, review.id, LOCAL_REVIEWER)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     /// The race the guard exists for: the review is archived between the
@@ -1074,9 +1219,11 @@ mod tests {
 
         // A zero that survives the guard (review still active) reaches the
         // caller — idempotent unmark depends on it.
-        let other =
-            open_review_impl(&conn, "/repo", "other", "main", DiffMode::Committed).unwrap();
-        assert_eq!(with_active_review_guard(&conn, other.id, || Ok(0)).unwrap(), 0);
+        let other = open_review_impl(&conn, "/repo", "other", "main", DiffMode::Committed).unwrap();
+        assert_eq!(
+            with_active_review_guard(&conn, other.id, || Ok(0)).unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -1087,8 +1234,15 @@ mod tests {
         let b = open_review_impl(&conn, "/repo-b", "fix", "main", DiffMode::Committed).unwrap();
         mark_file_reviewed_impl(&conn, a.id, LOCAL_REVIEWER, "src/a.rs", "aaa:bbb:644").unwrap();
 
-        assert_eq!(list_reviewed_files_impl(&conn, a.id, LOCAL_REVIEWER).unwrap().len(), 1);
-        assert!(list_reviewed_files_impl(&conn, b.id, LOCAL_REVIEWER).unwrap().is_empty());
+        assert_eq!(
+            list_reviewed_files_impl(&conn, a.id, LOCAL_REVIEWER)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(list_reviewed_files_impl(&conn, b.id, LOCAL_REVIEWER)
+            .unwrap()
+            .is_empty());
     }
 
     /// Two people on one review each see only their own marks, and one
@@ -1109,10 +1263,16 @@ mod tests {
                 .map(|f| (f.file_path, f.fingerprint))
                 .collect()
         };
-        assert_eq!(paths("user_ada"), vec![("src/a.rs".to_owned(), "aaa".to_owned())]);
+        assert_eq!(
+            paths("user_ada"),
+            vec![("src/a.rs".to_owned(), "aaa".to_owned())]
+        );
         assert!(paths(LOCAL_REVIEWER).is_empty());
         unmark_file_reviewed_impl(&conn, r.id, "user_grace", "src/a.rs").unwrap();
         assert_eq!(paths("user_ada").len(), 1);
-        assert_eq!(paths("user_grace"), vec![("src/b.rs".to_owned(), "ccc".to_owned())]);
+        assert_eq!(
+            paths("user_grace"),
+            vec![("src/b.rs".to_owned(), "ccc".to_owned())]
+        );
     }
 }

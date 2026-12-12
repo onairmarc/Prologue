@@ -1,3 +1,4 @@
+#[cfg(unix)]
 mod cli_install;
 mod commands;
 
@@ -15,6 +16,7 @@ const MENU_HIDE_RESOLVED_ID: &str = "view-hide-resolved";
 /// Menu item id for the Help > Keyboard Shortcuts entry.
 const MENU_SHOW_SHORTCUTS_ID: &str = "help-shortcuts";
 /// Menu item id for the Prologue > Check for Updates… entry.
+#[cfg(not(windows))]
 const MENU_CHECK_UPDATES_ID: &str = "check-updates";
 /// Menu item id for the Prologue > What's New… entry.
 const MENU_WHATS_NEW_ID: &str = "whats-new";
@@ -46,6 +48,11 @@ fn set_hide_resolved_checked(app: tauri::AppHandle, checked: bool) {
     if let Some(items) = app.try_state::<RepoMenuItems>() {
         let _ = items.hide_resolved.set_checked(checked);
     }
+}
+
+#[tauri::command]
+fn updater_available() -> bool {
+    !cfg!(windows)
 }
 
 /// Build the main window from its tauri.conf.json entry with a navigation
@@ -87,9 +94,11 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
 
     let menu = Menu::default(app.handle())?;
     let items = menu.items()?;
+    #[cfg(not(windows))]
     if let Some(app_submenu) = items.first().and_then(|i| i.as_submenu()) {
         // Directly under About, the conventional macOS spot (Sparkle's).
         // Always enabled: checking makes sense on the welcome screen too.
+        #[cfg(not(windows))]
         let check_updates = MenuItem::with_id(
             app,
             MENU_CHECK_UPDATES_ID,
@@ -97,17 +106,14 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
             true,
             None::<&str>,
         )?;
+        #[cfg(not(windows))]
         app_submenu.insert(&check_updates, 1)?;
         // Next to the update flow: the notes it installs live here too.
         // Always enabled — the overlay works on the welcome screen.
-        let whats_new = MenuItem::with_id(
-            app,
-            MENU_WHATS_NEW_ID,
-            "What's New…",
-            true,
-            None::<&str>,
-        )?;
+        let whats_new =
+            MenuItem::with_id(app, MENU_WHATS_NEW_ID, "What's New…", true, None::<&str>)?;
         app_submenu.insert(&whats_new, 2)?;
+        #[cfg(unix)]
         let item = MenuItem::with_id(
             app,
             "install-cli",
@@ -115,6 +121,7 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
             true,
             None::<&str>,
         )?;
+        #[cfg(unix)]
         app_submenu.insert(&item, 3)?;
     }
     // Help > Keyboard Shortcuts opens the same overlay as the in-app `?`
@@ -135,7 +142,21 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
         .find(|s| s.id().as_ref() == HELP_SUBMENU_ID)
     {
         help_submenu.append(&shortcuts)?;
+        #[cfg(windows)]
+        help_submenu.append(&MenuItem::with_id(
+            app,
+            MENU_WHATS_NEW_ID,
+            "What's New…",
+            true,
+            None::<&str>,
+        )?)?;
     }
+    #[cfg(windows)]
+    menu.insert(
+        &tauri::menu::Submenu::with_items(app, "View", true, &[])?,
+        2,
+    )?;
+    let items = menu.items()?;
     // Locate View by title — Menu::default gives it no stable id.
     if let Some(view_submenu) = items
         .iter()
@@ -144,13 +165,8 @@ fn setup_menu(app: &tauri::App) -> tauri::Result<()> {
     {
         // Both start disabled until the frontend reports an open repo —
         // neither action means anything on the welcome screen.
-        let refresh = MenuItem::with_id(
-            app,
-            MENU_REFRESH_ID,
-            "Refresh",
-            false,
-            Some("CmdOrCtrl+R"),
-        )?;
+        let refresh =
+            MenuItem::with_id(app, MENU_REFRESH_ID, "Refresh", false, Some("CmdOrCtrl+R"))?;
         let archived = MenuItem::with_id(
             app,
             MENU_VIEW_ARCHIVED_ID,
@@ -248,6 +264,7 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
+            #[cfg(unix)]
             "install-cli" => {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 let (kind, text) = match cli_install::install_cli(None) {
@@ -271,6 +288,7 @@ pub fn run() {
             MENU_SHOW_SHORTCUTS_ID => {
                 let _ = app.emit(events::MENU_SHOW_SHORTCUTS, ());
             }
+            #[cfg(not(windows))]
             MENU_CHECK_UPDATES_ID => {
                 let _ = app.emit(events::MENU_CHECK_UPDATES, ());
             }
@@ -326,11 +344,13 @@ pub fn run() {
             commands::generate_guide,
             commands::cancel_guide,
             commands::guide_cli_status,
+            #[cfg(unix)]
             cli_install::install_cli,
             commands::start_watching,
             commands::stop_watching,
             set_repo_menu_enabled,
-            set_hide_resolved_checked
+            set_hide_resolved_checked,
+            updater_available
         ])
         .run(context)
         .expect("error while running tauri application");
@@ -338,6 +358,38 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn windows_data_dir_matches_tauri_without_home_and_with_xdg_override() {
+        use tauri::Manager;
+        const CHILD: &str = "PROLOGUE_PATH_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::windows_data_dir_matches_tauri_without_home_and_with_xdg_override",
+                ])
+                .env(CHILD, "1")
+                .env_remove("HOME")
+                .env("XDG_DATA_HOME", "unrelated-xdg-directory")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().identifier = prologue_core::db::APP_IDENTIFIER.to_owned();
+        let app = tauri::test::mock_builder().build(context).unwrap();
+        assert_eq!(
+            app.path().app_data_dir().unwrap(),
+            prologue_core::db::default_data_dir().unwrap()
+        );
+    }
+
     /// tauri.conf.json's `identifier` and core's APP_IDENTIFIER must name
     /// the same directory — a mismatch silently splits the app and CLI onto
     /// two databases. The startup debug_assert catches it at runtime; this

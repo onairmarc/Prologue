@@ -1,13 +1,13 @@
 # Release: on a v* tag (pushed by scripts/release.sh), build the x86_64 and
 # aarch64 Linux web bundles (web-bundle.yml) and, for plain vX.Y.Z tags, the
-# signed macOS app with its updater manifest, then publish them all to that
-# tag's GitHub release in one job.
+# macOS and Windows installers and updater signatures, then publish them all
+# to that tag's GitHub release in one job.
 #
 # Shipped Mac apps poll releases/latest/download/latest.json, so the release
 # is marked "latest" only after every asset is uploaded. Prerelease tags
 # (vX.Y.Z-anything) get only the web bundles and are never "latest".
 #
-# The macOS job uses the `release` environment, which holds
+# Both desktop jobs use the `release` environment, which holds
 # TAURI_SIGNING_PRIVATE_KEY, accepts only v* tags, and waits for approval.
 # To rebuild an existing tag, run this workflow with that tag selected under
 # "Use workflow from".
@@ -38,21 +38,20 @@ jobs:
       - name: Check the version and release notes
         run: |
           version="${TAG#v}"
-          conf="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          conf="$(jq -r '.version' src-tauri/tauri.conf.json)"
           if [[ "$conf" != "$version" ]]; then
             echo "::error::$TAG, but tauri.conf.json says $conf. Tag with scripts/release.sh."
             exit 1
           fi
           mkdir -p release
-          node -e '
-            const fs = require("fs");
-            const [version, out] = process.argv.slice(1);
-            const entry = JSON.parse(fs.readFileSync("src/release-notes.json", "utf8"))
-              .find((e) => e.version === version);
-            const notes = (entry?.notes ?? "").trim();
-            if (!notes) { console.error(`no release notes for ${version}`); process.exit(1); }
-            fs.writeFileSync(out, notes + "\n");
-          ' "$version" release/notes.md
+          jq -er --arg version "$version" '
+            (first(.[] | select(.version == $version)).notes // "")
+            | gsub("^\\s+|\\s+$"; "")
+            | select(length > 0)
+          ' src/release-notes.json > release/notes.md || {
+            echo "::error::No release notes for $version"
+            exit 1
+          }
 
       - uses: actions/setup-node@v7
         with:
@@ -76,29 +75,15 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npm run tauri build -- --config src-tauri/tauri.release.conf.json
 
-      # The manifest the shipped updater polls. The signature is minisign over
-      # the .app.tar.gz, verified against the pubkey in tauri.conf.json.
-      - name: Collect the assets and write latest.json
+      - name: Collect the assets
         run: |
           version="${TAG#v}"
           bundle=src-tauri/target/release/bundle
           cp "$bundle/dmg/Prologue_${version}_aarch64.dmg" \
             "$bundle/macos/Prologue.app.tar.gz" "$bundle/macos/Prologue.app.tar.gz.sig" release/
-          node -e '
-            const fs = require("fs");
-            const [version, out] = process.argv.slice(1);
-            fs.writeFileSync(out, JSON.stringify({
-              version,
-              notes: fs.readFileSync("release/notes.md", "utf8").trim(),
-              pub_date: new Date().toISOString(),
-              platforms: {
-                "darwin-aarch64": {
-                  signature: fs.readFileSync("release/Prologue.app.tar.gz.sig", "utf8"),
-                  url: `https://github.com/skylerkatz/Prologue/releases/download/v${version}/Prologue.app.tar.gz`,
-                },
-              },
-            }, null, 2) + "\n");
-          ' "$version" release/latest.json
+          test -s release/Prologue.app.tar.gz
+          test -s release/Prologue.app.tar.gz.sig
+          test -s "release/Prologue_${version}_aarch64.dmg"
           ls -l release
 
       - uses: actions/upload-artifact@v7
@@ -108,13 +93,66 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows:
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: windows-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: false
+
+      - name: Build the signed updater payload
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npm run tauri build -- --bundles nsis --config src-tauri/tauri.release.conf.json
+
+      - name: Collect the installer and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*_x64-setup.exe)
+          signatures=(src-tauri/target/release/bundle/nsis/*_x64-setup.exe.sig)
+          if [[ ${#installers[@]} != 1 || ${#signatures[@]} != 1 ]] ||
+             [[ "${signatures[0]}" != "${installers[0]}.sig" ]] ||
+             [[ ! -s "${installers[0]}" || ! -s "${signatures[0]}" ]]; then
+            echo "::error::Expected exactly one nonempty x64 NSIS installer and matching signature."
+            exit 1
+          fi
+          mkdir -p release
+          cp "${installers[0]}" "${installers[0]}.sig" release/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prologue-windows-release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
-    needs: [bundle, macos]
-    # macos is skipped for prerelease tags; any failure stops publishing.
+    needs: [ bundle, macos, windows ]
     if: >-
       !cancelled() && needs.bundle.result == 'success' &&
-      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+      ((contains(github.ref_name, '-') && needs.macos.result == 'skipped' && needs.windows.result == 'skipped') ||
+       (!contains(github.ref_name, '-') && needs.macos.result == 'success' && needs.windows.result == 'success'))
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
     env:
       TAG: ${{ github.ref_name }}
       MAC: ${{ needs.macos.result == 'success' }}
@@ -132,29 +170,112 @@ jobs:
           name: prologue-macos-release
           path: mac
 
+      - uses: actions/download-artifact@v8
+        if: env.MAC == 'true'
+        with:
+          name: prologue-windows-release
+          path: windows
+
       - name: Publish the release
         run: |
-          # Require both bundles and include a checksum for each.
+          set -euo pipefail
+          shopt -s nullglob
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "::error::Invalid release tag: $TAG"
+            exit 1
+          }
+          version="${TAG#v}"
           assets=()
           for asset in prologue-web-{x86_64,aarch64}-linux.tar.gz; do
+            test -s "$asset"
             sha256sum "$asset" > "$asset.sha256"
             assets+=("$asset" "$asset.sha256")
           done
           if [[ "$MAC" == true ]]; then
-            assets+=(mac/*.dmg mac/Prologue.app.tar.gz mac/Prologue.app.tar.gz.sig mac/latest.json)
+            installers=(windows/*_x64-setup.exe)
+            signatures=(windows/*_x64-setup.exe.sig)
+            dmgs=(mac/*.dmg)
+            [[ ${#installers[@]} == 1 && ${#signatures[@]} == 1 && ${#dmgs[@]} == 1 ]]
+            installer="${installers[0]}"
+            [[ "${signatures[0]}" == "$installer.sig" ]]
+            [[ "$(basename "$installer")" == "Prologue_${version}_x64-setup.exe" ]]
+            [[ "$(basename "${dmgs[0]}")" == "Prologue_${version}_aarch64.dmg" ]]
+            for asset in "${dmgs[0]}" mac/Prologue.app.tar.gz mac/Prologue.app.tar.gz.sig "$installer" "$installer.sig" mac/notes.md; do
+              test -s "$asset"
+            done
+            assets+=("${dmgs[0]}" mac/Prologue.app.tar.gz mac/Prologue.app.tar.gz.sig "$installer" "$installer.sig")
             notes=(--notes-file mac/notes.md)
+            edit_notes=("${notes[@]}")
             latest=(--latest)
+            base_url="https://github.com/$GH_REPO/releases/download/$TAG"
+            jq -n \
+              --arg version "$version" \
+              --arg date "$(date -u +'%Y-%m-%dT%H:%M:%S.%3NZ')" \
+              --arg mac_url "$base_url/Prologue.app.tar.gz" \
+              --arg windows_url "$base_url/$(basename "$installer")" \
+              --rawfile notes mac/notes.md \
+              --rawfile mac_signature mac/Prologue.app.tar.gz.sig \
+              --rawfile windows_signature "$installer.sig" \
+              '{
+                version: $version,
+                notes: ($notes | gsub("^\\s+|\\s+$"; "")),
+                pub_date: $date,
+                platforms: {
+                  "darwin-aarch64": {signature: $mac_signature, url: $mac_url},
+                  "windows-x86_64": {signature: $windows_signature, url: $windows_url}
+                }
+              }' > latest.json
           else
             notes=(--notes "Linux web-mode bundle (prologue-server, prologue CLI, frontend).")
-            latest=(--latest=false)
-            [[ "$TAG" == *-* ]] && latest+=(--prerelease)
+            edit_notes=()
+            latest=(--latest=false --prerelease)
           fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
-            gh release edit "$TAG" --title "Prologue $TAG" "${notes[@]}" "${latest[@]}"
-          else
-            # gh uploads the assets before publishing, so latest.json never
-            # points at a release that lacks its archive.
-            gh release create "$TAG" --verify-tag --title "Prologue $TAG" \
-              "${notes[@]}" "${latest[@]}" "${assets[@]}"
+
+          # Treat only an explicit 404 as a missing release. Never upload
+          # until all existing assets have been compared with the new build.
+          status="$(curl -sS -o release-response.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GH_REPO/releases/tags/$TAG")"
+          case "$status" in
+            200) ;;
+            404) printf '%s\n' '{"assets":[]}' > release-response.json ;;
+            *) echo "::error::Release lookup failed with HTTP $status"; exit 1 ;;
+          esac
+          mkdir existing
+          for asset in "${assets[@]}"; do
+            name="$(basename "$asset")"
+            if jq -e --arg name "$name" '.assets | any(.name == $name)' release-response.json >/dev/null; then
+              gh release download "$TAG" --pattern "$name" --dir existing
+              if ! cmp -s "$asset" "existing/$name"; then
+                echo "::error::Existing asset $name differs; cut a new version."
+                exit 1
+              fi
+            fi
+          done
+          if [[ "$MAC" == true ]] && jq -e '.assets | any(.name == "latest.json")' release-response.json >/dev/null; then
+            gh release download "$TAG" --pattern latest.json --dir existing
+            jq -e --slurpfile next latest.json '
+              . as $old | $next[0] as $new
+              | ($old.version == $new.version and $old.notes == $new.notes
+                 and ($old.pub_date != null and $old.pub_date != false and $old.pub_date != "" and $old.pub_date != 0))
+                and all(["darwin-aarch64", "windows-x86_64"][];
+                  $old.platforms[.].url == $new.platforms[.].url
+                  and $old.platforms[.].signature == $new.platforms[.].signature)
+            ' existing/latest.json > /dev/null || {
+              echo "::error::Existing manifest does not match the new release."
+              exit 1
+            }
           fi
+          if [[ "$status" == 404 ]]; then
+            gh release create "$TAG" --verify-tag --draft --title "Prologue $TAG" "${notes[@]}"
+          fi
+          for asset in "${assets[@]}"; do
+            name="$(basename "$asset")"
+            if [[ ! -f "existing/$name" ]]; then
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+          if [[ "$MAC" == true && ! -f existing/latest.json ]]; then
+            gh release upload "$TAG" latest.json
+          fi
+          gh release edit "$TAG" --draft=false --title "Prologue $TAG" "${edit_notes[@]}" "${latest[@]}"

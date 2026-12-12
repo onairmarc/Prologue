@@ -224,10 +224,8 @@ mod tests {
 
     impl Fixture {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "cli-install-test-{name}-{}",
-                std::process::id()
-            ));
+            let root = std::env::temp_dir()
+                .join(format!("cli-install-test-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let exe_dir = root.join("App.app/Contents/MacOS");
             std::fs::create_dir_all(&exe_dir).unwrap();
@@ -327,15 +325,15 @@ mod tests {
     fn falls_back_to_home_local_bin_when_usr_local_bin_unwritable() {
         use std::os::unix::fs::PermissionsExt;
         let f = Fixture::new("fallback");
-        std::fs::set_permissions(
-            &f.env.usr_local_bin,
-            std::fs::Permissions::from_mode(0o555),
-        )
-        .unwrap();
+        std::fs::set_permissions(&f.env.usr_local_bin, std::fs::Permissions::from_mode(0o555))
+            .unwrap();
         let report = install(&f.env, false).unwrap();
         assert_eq!(report.status, InstallStatus::Installed);
         let link = f.env.home_local_bin.join(CLI_NAME);
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(report.path_hint.is_some());
         assert!(report.message.contains("not writable"));
     }
@@ -343,13 +341,10 @@ mod tests {
     #[test]
     fn no_path_hint_when_bin_dir_is_on_path() {
         let mut f = Fixture::new("onpath");
-        f.env.path_var = std::env::join_paths([
-            Path::new("/somewhere/else"),
-            &f.env.usr_local_bin,
-        ])
-        .unwrap()
-        .into_string()
-        .unwrap();
+        f.env.path_var = std::env::join_paths([Path::new("/somewhere/else"), &f.env.usr_local_bin])
+            .unwrap()
+            .into_string()
+            .unwrap();
         let report = install(&f.env, false).unwrap();
         assert!(report.path_hint.is_none());
     }

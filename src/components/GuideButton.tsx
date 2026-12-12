@@ -86,6 +86,9 @@ export function GuideButton({
           <span className="guide-stale-dot" aria-hidden="true" />
         )}
       </button>
+      {hasTarget && !emptyDiff && !generating && engine === null && (
+        <span>Install Claude Code or Amp to generate guides</span>
+      )}
       {error !== null && <Toast text={error} error />}
     </>
   );

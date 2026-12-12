@@ -149,9 +149,11 @@ pub struct NewComment {
 /// How many comments (roots and replies) a review holds — a bare COUNT, so
 /// listings don't have to fetch and parse every comment row.
 pub fn comment_count(conn: &Connection, review_id: i64) -> Result<i64, String> {
-    conn.query_row("SELECT COUNT(*) FROM comments WHERE review_id = ?1", [review_id], |r| {
-        r.get(0)
-    })
+    conn.query_row(
+        "SELECT COUNT(*) FROM comments WHERE review_id = ?1",
+        [review_id],
+        |r| r.get(0),
+    )
     .map_err(db_err)
 }
 
@@ -731,8 +733,10 @@ pub fn resolve_threads_with(
         .filter(|r| r.status == AnchorStatus::Orphaned)
         .map(|r| r.comment_id)
         .collect();
-    let statuses: HashMap<i64, AnchorStatus> =
-        reanchored.iter().map(|r| (r.comment_id, r.status)).collect();
+    let statuses: HashMap<i64, AnchorStatus> = reanchored
+        .iter()
+        .map(|r| (r.comment_id, r.status))
+        .collect();
     let relocated: HashMap<i64, (Option<u32>, Option<u32>)> = reanchored
         .iter()
         .map(|r| (r.comment_id, (r.start_line, r.end_line)))
@@ -754,7 +758,10 @@ pub fn resolve_threads_with(
         |root| {
             Some(
                 orphaned_anchors.contains(&root.id)
-                    || root.file_path.as_deref().is_some_and(|p| !diff_paths.contains(p)),
+                    || root
+                        .file_path
+                        .as_deref()
+                        .is_some_and(|p| !diff_paths.contains(p)),
             )
         },
         |root| statuses.get(&root.id).map(|s| *s == AnchorStatus::Changed),
@@ -765,7 +772,11 @@ pub fn resolve_threads_with(
 /// The fallback when the current diff is unavailable (e.g. an archived
 /// review whose branch is gone).
 pub fn stored_threads(conn: &Connection, review_id: i64) -> Result<Vec<Thread>, String> {
-    Ok(group_threads(list_comments_impl(conn, review_id)?, |_| None, |_| None))
+    Ok(group_threads(
+        list_comments_impl(conn, review_id)?,
+        |_| None,
+        |_| None,
+    ))
 }
 
 /// Split comments into roots and replies grouped under their root, keeping
@@ -873,11 +884,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
-        let overall = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "LGTM-ish"));
+        let overall = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "LGTM-ish"),
+        );
         assert_eq!(overall.level, CommentLevel::Review);
         assert_eq!(overall.state, CommentState::Open);
         assert_eq!(overall.commit_sha, head_sha(&fixture));
@@ -899,9 +919,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         // New-side lines 6-7 are the two added "beta" lines.
         let comment = create(
@@ -913,7 +938,11 @@ mod tests {
         assert_eq!((comment.start_line, comment.end_line), (Some(6), Some(7)));
 
         let anchor = comment.code_anchor.unwrap();
-        assert!(anchor.hunk_header.starts_with("@@"), "{}", anchor.hunk_header);
+        assert!(
+            anchor.hunk_header.starts_with("@@"),
+            "{}",
+            anchor.hunk_header
+        );
         assert_eq!(anchor.lines, vec!["beta 6a", "beta 6b"]);
         assert_eq!(anchor.context_before, vec!["alpha 3", "alpha 4", "alpha 5"]);
         assert_eq!(anchor.context_after, vec!["alpha 7", "alpha 8", "alpha 9"]);
@@ -924,9 +953,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         let comment = create(
             &conn,
@@ -944,9 +978,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         // Line 4 is the second context line of the hunk (context starts at 3),
         // so only one same-side line precedes it.
@@ -966,9 +1005,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         let err = create_comment_impl(
             &conn,
@@ -984,12 +1028,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let create = |c: NewComment| {
-            create_comment_impl(&conn, &spec(&fixture), c)
-        };
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let create = |c: NewComment| create_comment_impl(&conn, &spec(&fixture), c);
 
         let empty = new_comment(review.id, CommentLevel::Review, "   ");
         assert!(create(empty).unwrap_err().contains("empty"));
@@ -1006,10 +1053,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let comment = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "v1"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let comment = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "v1"),
+        );
 
         // updated_at has millisecond precision; keep the versions apart.
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1020,10 +1076,14 @@ mod tests {
         // An editor opened on v1 cannot overwrite v2; it is told v2's text.
         let err = update_comment_impl(&conn, comment.id, "mine", Some(&comment.updated_at), None)
             .unwrap_err();
-        assert!(err.starts_with(STALE_EDIT_ERROR) && err.contains("v2"), "{err}");
+        assert!(
+            err.starts_with(STALE_EDIT_ERROR) && err.contains("v2"),
+            "{err}"
+        );
         assert_eq!(get_comment(&conn, comment.id).unwrap().body, "v2");
         // Saving against the version on screen goes through.
-        let saved = update_comment_impl(&conn, comment.id, "v3", Some(&edited.updated_at), None).unwrap();
+        let saved =
+            update_comment_impl(&conn, comment.id, "v3", Some(&edited.updated_at), None).unwrap();
         assert_eq!(saved.body, "v3");
 
         delete_comment_impl(&conn, comment.id).unwrap();
@@ -1037,14 +1097,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let comment = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "hm"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let comment = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "hm"),
+        );
 
-        let resolved = update_comment_state_impl(&conn, comment.id, CommentState::Resolved).unwrap();
+        let resolved =
+            update_comment_state_impl(&conn, comment.id, CommentState::Resolved).unwrap();
         assert_eq!(resolved.state, CommentState::Resolved);
-        assert_eq!(resolved.updated_at, comment.updated_at, "state is not an edit");
+        assert_eq!(
+            resolved.updated_at, comment.updated_at,
+            "state is not an edit"
+        );
 
         let reopened = update_comment_state_impl(&conn, comment.id, CommentState::Open).unwrap();
         assert_eq!(reopened.state, CommentState::Open);
@@ -1063,12 +1136,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
-        let review_root =
-            create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "overall"));
+        let review_root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "overall"),
+        );
         let mut file_root = new_comment(review.id, CommentLevel::File, "split this");
         file_root.file_path = Some("code.txt".to_owned());
         let file_root = create(&conn, &fixture, file_root);
@@ -1099,13 +1180,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         // The app's payloads never set an author: comments and replies land
         // as 'reviewer'.
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         assert_eq!(root.author, "reviewer");
         let app_reply = create(&conn, &fixture, reply(review.id, root.id, "noted"));
         assert_eq!(app_reply.author, "reviewer");
@@ -1160,28 +1250,47 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let with_author = |mut c: NewComment, author: &str| {
             c.author = Some(author.to_owned());
             create_comment_impl(&conn, &spec(&fixture), c)
         };
 
-        let err = with_author(new_comment(review.id, CommentLevel::Review, "note"), "\u{1b}[31magent")
-            .unwrap_err();
+        let err = with_author(
+            new_comment(review.id, CommentLevel::Review, "note"),
+            "\u{1b}[31magent",
+        )
+        .unwrap_err();
         assert!(err.contains("control characters"), "{err}");
 
-        let err = with_author(new_comment(review.id, CommentLevel::Review, "note"), &"a".repeat(65))
-            .unwrap_err();
+        let err = with_author(
+            new_comment(review.id, CommentLevel::Review, "note"),
+            &"a".repeat(65),
+        )
+        .unwrap_err();
         assert!(err.contains("64-character limit"), "{err}");
 
         // At the limit is fine; nothing invalid was stored along the way.
-        with_author(new_comment(review.id, CommentLevel::Review, "note"), &"a".repeat(64)).unwrap();
+        with_author(
+            new_comment(review.id, CommentLevel::Review, "note"),
+            &"a".repeat(64),
+        )
+        .unwrap();
         assert_eq!(list_comments_impl(&conn, review.id).unwrap().len(), 1);
 
         // Replies funnel through the same choke point.
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         let err = with_author(reply(review.id, root.id, "done"), "x\r\n").unwrap_err();
         assert!(err.contains("control characters"), "{err}");
     }
@@ -1191,10 +1300,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         let first = create(&conn, &fixture, reply(review.id, root.id, "first reply"));
         // Replying to the reply lands under the root, never nests deeper.
         let second = create(&conn, &fixture, reply(review.id, first.id, "second reply"));
@@ -1206,13 +1324,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
-        let try_create = |c: NewComment| {
-            create_comment_impl(&conn, &spec(&fixture), c)
-        };
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
+        let try_create = |c: NewComment| create_comment_impl(&conn, &spec(&fixture), c);
 
         let err = try_create(reply(review.id, 999, "hi")).unwrap_err();
         assert!(err.contains("Comment not found"), "{err}");
@@ -1222,8 +1347,7 @@ mod tests {
 
         // A reply cannot cross into another review's thread.
         let other =
-            open_review_impl(&conn, &fixture.path(), "other", "main", DiffMode::Committed)
-                .unwrap();
+            open_review_impl(&conn, &fixture.path(), "other", "main", DiffMode::Committed).unwrap();
         let err = try_create(reply(other.id, root.id, "hi")).unwrap_err();
         assert!(err.contains("different review"), "{err}");
 
@@ -1240,13 +1364,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         let r = create(&conn, &fixture, reply(review.id, root.id, "reply"));
 
-        for state in [CommentState::Resolved, CommentState::Dismissed, CommentState::Open] {
+        for state in [
+            CommentState::Resolved,
+            CommentState::Dismissed,
+            CommentState::Open,
+        ] {
             let err = update_comment_state_impl(&conn, r.id, state).unwrap_err();
             assert!(err.contains("thread root"), "{err}");
         }
@@ -1260,11 +1397,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
-        let keep = create(&conn, &fixture, reply(review.id, root.id, "kept until cascade"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
+        let keep = create(
+            &conn,
+            &fixture,
+            reply(review.id, root.id, "kept until cascade"),
+        );
         let mistake = create(&conn, &fixture, reply(review.id, root.id, "typo"));
 
         // Deleting a reply removes just it (mistakes only).
@@ -1286,10 +1436,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         let r = create(&conn, &fixture, reply(review.id, root.id, "v1"));
 
         let edited = update_comment_impl(&conn, r.id, "v2", None, None).unwrap();
@@ -1321,9 +1480,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let comment = create(
             &conn,
             &fixture,
@@ -1337,7 +1501,10 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].comment_id, comment.id);
         assert_eq!(results[0].status, AnchorStatus::Anchored);
-        assert_eq!((results[0].start_line, results[0].end_line), (Some(8), Some(9)));
+        assert_eq!(
+            (results[0].start_line, results[0].end_line),
+            (Some(8), Some(9))
+        );
 
         // The move is persisted so placement survives reloads.
         let stored = get_comment(&conn, comment.id).unwrap();
@@ -1350,9 +1517,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         create(
             &conn,
             &fixture,
@@ -1364,7 +1536,10 @@ mod tests {
         let results = reanchor_after_edit(&conn, &fixture, review.id, &lines);
 
         assert_eq!(results[0].status, AnchorStatus::Changed);
-        assert_eq!((results[0].start_line, results[0].end_line), (Some(6), Some(7)));
+        assert_eq!(
+            (results[0].start_line, results[0].end_line),
+            (Some(6), Some(7))
+        );
     }
 
     #[test]
@@ -1372,9 +1547,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         create(
             &conn,
             &fixture,
@@ -1386,7 +1566,10 @@ mod tests {
         let results = reanchor_after_edit(&conn, &fixture, review.id, &lines);
 
         assert_eq!(results[0].status, AnchorStatus::Changed);
-        assert_eq!((results[0].start_line, results[0].end_line), (Some(6), Some(7)));
+        assert_eq!(
+            (results[0].start_line, results[0].end_line),
+            (Some(6), Some(7))
+        );
     }
 
     #[test]
@@ -1394,9 +1577,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let comment = create(
             &conn,
             &fixture,
@@ -1418,15 +1606,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let root = create(
             &conn,
             &fixture,
             line_comment(review.id, "code.txt", CommentSide::New, 6, 7),
         );
-        let r = create(&conn, &fixture, reply(review.id, root.id, "context from me"));
+        let r = create(
+            &conn,
+            &fixture,
+            reply(review.id, root.id, "context from me"),
+        );
 
         // Shift the commented code down: only the root re-anchors; the reply
         // has no position and follows the thread implicitly.
@@ -1453,10 +1650,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        let root = create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "root"));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        let root = create(
+            &conn,
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "root"),
+        );
         let r = create(&conn, &fixture, reply(review.id, root.id, "reply"));
         archive_review(&conn, review.id).unwrap();
 
@@ -1480,9 +1686,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         create(
             &conn,
             &fixture,
@@ -1495,20 +1706,24 @@ mod tests {
             line_comment(review.id, "d.txt", CommentSide::Old, 1, 2),
         );
         // Review-level comments are skipped entirely.
-        create(&conn, &fixture, new_comment(review.id, CommentLevel::Review, "overall"));
-
-        let results = reanchor_comments_impl(
+        create(
             &conn,
-            &spec(&fixture),
-            review.id,
-            true,
-        )
-        .unwrap();
+            &fixture,
+            new_comment(review.id, CommentLevel::Review, "overall"),
+        );
+
+        let results = reanchor_comments_impl(&conn, &spec(&fixture), review.id, true).unwrap();
 
         assert_eq!(results.len(), 2);
         assert!(results.iter().all(|r| r.status == AnchorStatus::Anchored));
-        assert_eq!((results[0].start_line, results[0].end_line), (Some(6), Some(7)));
-        assert_eq!((results[1].start_line, results[1].end_line), (Some(1), Some(2)));
+        assert_eq!(
+            (results[0].start_line, results[0].end_line),
+            (Some(6), Some(7))
+        );
+        assert_eq!(
+            (results[1].start_line, results[1].end_line),
+            (Some(1), Some(2))
+        );
     }
 
     #[test]
@@ -1518,24 +1733,39 @@ mod tests {
         let review_id;
         {
             let conn = test_db(&dir);
-            let review =
-                open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                    .unwrap();
+            let review = open_review_impl(
+                &conn,
+                &fixture.path(),
+                "feature",
+                "main",
+                DiffMode::Committed,
+            )
+            .unwrap();
             review_id = review.id;
-            create(&conn, &fixture, line_comment(review_id, "code.txt", CommentSide::New, 6, 7));
+            create(
+                &conn,
+                &fixture,
+                line_comment(review_id, "code.txt", CommentSide::New, 6, 7),
+            );
         }
 
         // A fresh connection — as after an app restart — sees the same data.
         let conn = test_db(&dir);
-        let resumed =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let resumed = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         assert_eq!(resumed.id, review_id);
         let comments = list_comments_impl(&conn, review_id).unwrap();
         assert_eq!(comments.len(), 1);
-        assert_eq!(comments[0].code_anchor.as_ref().unwrap().lines, vec![
-            "beta 6a", "beta 6b"
-        ]);
+        assert_eq!(
+            comments[0].code_anchor.as_ref().unwrap().lines,
+            vec!["beta 6a", "beta 6b"]
+        );
     }
 
     #[test]
@@ -1543,40 +1773,49 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        create(&conn, &fixture, line_comment(review.id, "code.txt", CommentSide::New, 6, 7));
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        create(
+            &conn,
+            &fixture,
+            line_comment(review.id, "code.txt", CommentSide::New, 6, 7),
+        );
 
         // Insert two lines above the commented ones so the anchor moves.
         let mut lines = feature_lines();
         lines.splice(0..0, ["intro one".to_owned(), "intro two".to_owned()]);
         fixture.commit_file("code.txt", &(lines.join("\n") + "\n"), "edit");
 
-        let results = reanchor_comments_impl(
-            &conn,
-            &spec(&fixture),
-            review.id,
-            false,
-        )
-        .unwrap();
+        let results = reanchor_comments_impl(&conn, &spec(&fixture), review.id, false).unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!((results[0].start_line, results[0].end_line), (Some(8), Some(9)));
+        assert_eq!(
+            (results[0].start_line, results[0].end_line),
+            (Some(8), Some(9))
+        );
 
         // The computed move was NOT written back.
         let stored = list_comments_impl(&conn, review.id).unwrap();
-        assert_eq!((stored[0].start_line, stored[0].end_line), (Some(6), Some(7)));
+        assert_eq!(
+            (stored[0].start_line, stored[0].end_line),
+            (Some(6), Some(7))
+        );
 
         // The same call with persist writes exactly the ranges it computed.
-        let persisted = reanchor_comments_impl(
-            &conn,
-            &spec(&fixture),
-            review.id,
-            true,
-        )
-        .unwrap();
-        assert_eq!((persisted[0].start_line, persisted[0].end_line), (Some(8), Some(9)));
+        let persisted = reanchor_comments_impl(&conn, &spec(&fixture), review.id, true).unwrap();
+        assert_eq!(
+            (persisted[0].start_line, persisted[0].end_line),
+            (Some(8), Some(9))
+        );
         let stored = list_comments_impl(&conn, review.id).unwrap();
-        assert_eq!((stored[0].start_line, stored[0].end_line), (Some(8), Some(9)));
+        assert_eq!(
+            (stored[0].start_line, stored[0].end_line),
+            (Some(8), Some(9))
+        );
     }
 }

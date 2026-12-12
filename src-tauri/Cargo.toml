@@ -64,3 +64,4 @@ mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
 
 [dev-dependencies]
 tempfile = "3"
+tauri = { version = "2", features = ["test"] }

@@ -202,7 +202,12 @@ impl Candidate {
     /// which combined with the in-order scan makes selection deterministic.
     fn beats(&self, other: &Self) -> bool {
         (self.exact, self.score, self.context_matches, other.distance)
-            > (other.exact, other.score, other.context_matches, self.distance)
+            > (
+                other.exact,
+                other.score,
+                other.context_matches,
+                self.distance,
+            )
     }
 }
 

@@ -51,7 +51,15 @@ pub fn get_diff_summary(
     mode: DiffMode,
     ignore_whitespace: bool,
 ) -> Result<DiffSummary, String> {
-    diff::get_diff_summary(&DiffSpec { repo_path, base, head, mode }, ignore_whitespace)
+    diff::get_diff_summary(
+        &DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        ignore_whitespace,
+    )
 }
 
 /// Hunks for a single file from the same diff `get_diff_summary` computes;
@@ -65,7 +73,16 @@ pub fn get_file_diff(
     ignore_whitespace: bool,
     path: String,
 ) -> Result<FileDiff, String> {
-    diff::get_file_diff(&DiffSpec { repo_path, base, head, mode }, ignore_whitespace, &path)
+    diff::get_file_diff(
+        &DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        ignore_whitespace,
+        &path,
+    )
 }
 
 /// Lines `start..=end` (1-based, clamped) of the file's new side — head tree,
@@ -147,7 +164,13 @@ pub fn mark_file_reviewed(
     fingerprint: String,
 ) -> Result<ReviewedFile, String> {
     let conn = lock(&db)?;
-    review::mark_file_reviewed_impl(&conn, review_id, review::LOCAL_REVIEWER, &file_path, &fingerprint)
+    review::mark_file_reviewed_impl(
+        &conn,
+        review_id,
+        review::LOCAL_REVIEWER,
+        &file_path,
+        &fingerprint,
+    )
 }
 
 #[tauri::command]
@@ -176,7 +199,16 @@ pub fn create_comment(
     comment: NewComment,
 ) -> Result<Comment, String> {
     let conn = lock(&db)?;
-    review::create_comment_impl(&conn, &DiffSpec { repo_path, base, head, mode }, comment)
+    review::create_comment_impl(
+        &conn,
+        &DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        comment,
+    )
 }
 
 #[tauri::command]
@@ -187,7 +219,13 @@ pub fn update_comment(
     expected_updated_at: Option<String>,
 ) -> Result<Comment, String> {
     let conn = lock(&db)?;
-    review::update_comment_impl(&conn, comment_id, &body, expected_updated_at.as_deref(), None)
+    review::update_comment_impl(
+        &conn,
+        comment_id,
+        &body,
+        expected_updated_at.as_deref(),
+        None,
+    )
 }
 
 #[tauri::command]
@@ -222,7 +260,17 @@ pub fn reanchor_comments(
     review_id: i64,
 ) -> Result<Vec<ReanchorResult>, String> {
     let conn = lock(&db)?;
-    review::reanchor_comments_impl(&conn, &DiffSpec { repo_path, base, head, mode }, review_id, true)
+    review::reanchor_comments_impl(
+        &conn,
+        &DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        review_id,
+        true,
+    )
 }
 
 /// Archive every active review of this repo whose branch was merged into
@@ -261,7 +309,18 @@ pub fn export_review(
     format: ExportFormat,
 ) -> Result<String, String> {
     let conn = lock(&db)?;
-    export::export_review_impl(&conn, &DiffSpec { repo_path, base, head, mode }, review_id, format, true)
+    export::export_review_impl(
+        &conn,
+        &DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        review_id,
+        format,
+        true,
+    )
 }
 
 /// The stored guide for one diff's coordinates, if any (generation lives in
@@ -342,5 +401,9 @@ pub fn cancel_guide(runtime: tauri::State<'_, GuideRuntime>) -> bool {
 pub async fn guide_cli_status() -> GuideCliStatus {
     tauri::async_runtime::spawn_blocking(guide_engine::guide_cli_status)
         .await
-        .unwrap_or(GuideCliStatus { available: false, path: None, engine: None })
+        .unwrap_or(GuideCliStatus {
+            available: false,
+            path: None,
+            engine: None,
+        })
 }

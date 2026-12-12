@@ -205,7 +205,10 @@ struct Owner {
 impl Owner {
     fn new(id: Option<String>, email: Option<String>) -> Owner {
         let set = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        Owner { id: set(id), email: set(email) }
+        Owner {
+            id: set(id),
+            email: set(email),
+        }
     }
 
     fn is(&self, id: &str, email: Option<&str>) -> bool {
@@ -251,7 +254,13 @@ impl AmpUser {
             .take(64)
             .collect();
         let is_owner = owner.is(&id, email.as_deref());
-        Some(AmpUser { id, display_name, email, is_owner, owner_configured: owner.is_configured() })
+        Some(AmpUser {
+            id,
+            display_name,
+            email,
+            is_owner,
+            owner_configured: owner.is_configured(),
+        })
     }
 }
 
@@ -464,7 +473,11 @@ fn run_command(
         }
         "list_reviewed_files" => {
             let conn = state.db.lock()?;
-            ok(review::list_reviewed_files_impl(&conn, a.get("reviewId")?, reviewer(user))?)
+            ok(review::list_reviewed_files_impl(
+                &conn,
+                a.get("reviewId")?,
+                reviewer(user),
+            )?)
         }
         "mark_file_reviewed" => {
             let file_path: String = a.get("filePath")?;
@@ -623,7 +636,10 @@ fn run_command(
             // A failed send carries the message to paste into the thread by
             // hand, so every viewer can finish it.
             let mut listed = serde_json::to_value(&sends).map_err(|e| e.to_string())?;
-            for (send, value) in sends.iter().zip(listed.as_array_mut().into_iter().flatten()) {
+            for (send, value) in sends
+                .iter()
+                .zip(listed.as_array_mut().into_iter().flatten())
+            {
                 if send.state == prologue_core::amp_sends::SendState::Failed {
                     value["handoff"] = json!(amp::handoff_message(&repo, &send.comment_ids));
                 }
@@ -716,14 +732,23 @@ struct WebStart {
 fn web_start(state: &AppState) -> Result<WebStart, Failure> {
     let path = state.config.repo_path.clone();
     let repo = run_command(state, "open_repo", json!({ "path": path }), None)?;
-    let branch_list = run_command(state, "list_branches", json!({ "repoPath": repo["path"] }), None)?;
+    let branch_list = run_command(
+        state,
+        "list_branches",
+        json!({ "repoPath": repo["path"] }),
+        None,
+    )?;
     let active_review = run_command(
         state,
         "find_active_review",
         json!({ "repoPath": repo["path"], "branch": branch_list["current"] }),
         None,
     )?;
-    Ok(WebStart { repo, branch_list, active_review })
+    Ok(WebStart {
+        repo,
+        branch_list,
+        active_review,
+    })
 }
 
 async fn config(State(state): State<Arc<AppState>>) -> Json<ConfigResponse> {
@@ -734,7 +759,10 @@ async fn config(State(state): State<Arc<AppState>>) -> Json<ConfigResponse> {
     .await
     .ok()
     .flatten();
-    Json(ConfigResponse { config: state.config.clone(), start })
+    Json(ConfigResponse {
+        config: state.config.clone(),
+        start,
+    })
 }
 
 /// Echoes the portal's identity headers so the UI can tell the viewer's own
@@ -799,8 +827,7 @@ fn router(state: Arc<AppState>, dist: &std::path::Path) -> Router {
         .fallback_service(ServeDir::new(dist.join("assets")))
         .layer(axum::middleware::map_response(immutable));
     // Other paths: files at the dist root, else the app (client routes).
-    let frontend =
-        ServeDir::new(dist).fallback(get(boot::index).with_state(Arc::clone(&state)));
+    let frontend = ServeDir::new(dist).fallback(get(boot::index).with_state(Arc::clone(&state)));
     Router::new()
         .route("/api/invoke/{command}", post(invoke))
         .route("/api/events", get(event_stream))
@@ -844,12 +871,16 @@ fn build_state(cli: &Cli) -> Result<Arc<AppState>, String> {
     let db = Arc::new(Db(Mutex::new(conn)));
 
     let (events_tx, _) = broadcast::channel(64);
-    let amp = cli.amp_webhook_url.as_ref().filter(|u| !u.is_empty()).map(|url| {
-        if cli.amp_thread_id.is_empty() {
-            eprintln!("prologue-server: warning: Send to Amp is on but AMP_THREAD_ID is unset");
-        }
-        amp::AmpSink::new(url.clone(), cli.amp_thread_id.clone())
-    });
+    let amp = cli
+        .amp_webhook_url
+        .as_ref()
+        .filter(|u| !u.is_empty())
+        .map(|url| {
+            if cli.amp_thread_id.is_empty() {
+                eprintln!("prologue-server: warning: Send to Amp is on but AMP_THREAD_ID is unset");
+            }
+            amp::AmpSink::new(url.clone(), cli.amp_thread_id.clone())
+        });
     // Comments sent before confirmations existed stay sent.
     amp::import_legacy_sent(&db, &data_dir.join("amp-sent.json"))?;
     let state = Arc::new(AppState {
@@ -938,7 +969,12 @@ mod tests {
     fn state_for(fixture: &FixtureRepo, dir: &tempfile::TempDir) -> AppState {
         let conn = db::open(&dir.path().join("reviews.db")).unwrap();
         AppState {
-            config: WebConfig { repo_path: fixture.path(), base_ref: None, amp_webhook: false, plugin_update: None },
+            config: WebConfig {
+                repo_path: fixture.path(),
+                base_ref: None,
+                amp_webhook: false,
+                plugin_update: None,
+            },
             db: Arc::new(Db(Mutex::new(conn))),
             guides: GuideRuntime::default(),
             repo_watcher: RepoWatcher::default(),
@@ -1010,16 +1046,27 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-amp-user-id", "user_ada".parse().unwrap());
         // "Ada Lovelacé" as Amp sends non-ASCII: percent-encoded UTF-8.
-        headers.insert("x-amp-user-display-name", "Ada%20Lovelac%C3%A9".parse().unwrap());
+        headers.insert(
+            "x-amp-user-display-name",
+            "Ada%20Lovelac%C3%A9".parse().unwrap(),
+        );
         headers.insert("x-amp-user-email", "ada@example.com".parse().unwrap());
         let ada = AmpUser::from_headers(&headers, &Owner::default()).unwrap();
         assert_eq!(ada.display_name, "Ada Lovelacé");
-        assert_eq!(AmpUser::from_headers(&HeaderMap::new(), &Owner::default()), None);
+        assert_eq!(
+            AmpUser::from_headers(&HeaderMap::new(), &Owner::default()),
+            None
+        );
         // Visible ASCII arrives unencoded; a stray % stays literal.
         let mut literal = HeaderMap::new();
         literal.insert("x-amp-user-id", "user_b".parse().unwrap());
         literal.insert("x-amp-user-display-name", "100% Bob".parse().unwrap());
-        assert_eq!(AmpUser::from_headers(&literal, &Owner::default()).unwrap().display_name, "100% Bob");
+        assert_eq!(
+            AmpUser::from_headers(&literal, &Owner::default())
+                .unwrap()
+                .display_name,
+            "100% Bob"
+        );
 
         let fixture = FixtureRepo::standard_review_fixture();
         let dir = tempfile::tempdir().unwrap();
@@ -1048,14 +1095,23 @@ mod tests {
             json!({ "reviewId": review_id, "level": "review", "body": "hi",
                     "author": "someone else", "authorId": "user_spoof" }),
         );
-        assert_eq!((&root["author"], &root["authorId"]), (&json!("Ada Lovelacé"), &json!("user_ada")));
+        assert_eq!(
+            (&root["author"], &root["authorId"]),
+            (&json!("Ada Lovelacé"), &json!("user_ada"))
+        );
         let reply = create(
             Some(&ada),
             json!({ "reviewId": review_id, "level": "review", "parentId": root["id"], "body": "ok" }),
         );
         assert_eq!(reply["authorId"], "user_ada");
-        let plain = create(None, json!({ "reviewId": review_id, "level": "review", "body": "cli" }));
-        assert_eq!((&plain["author"], &plain["authorId"]), (&json!("reviewer"), &Value::Null));
+        let plain = create(
+            None,
+            json!({ "reviewId": review_id, "level": "review", "body": "cli" }),
+        );
+        assert_eq!(
+            (&plain["author"], &plain["authorId"]),
+            (&json!("reviewer"), &Value::Null)
+        );
     }
 
     /// Another viewer's tab learns of a comment written through this server
@@ -1076,14 +1132,27 @@ mod tests {
         )
         .unwrap();
         let review_id = opened["review"]["id"].as_i64().unwrap();
-        assert!(other_tab.try_recv().is_err(), "opening a review is not a comment change");
+        assert!(
+            other_tab.try_recv().is_err(),
+            "opening a review is not a comment change"
+        );
 
         let mut args = spec.clone();
         args["comment"] = json!({ "reviewId": review_id, "level": "review", "body": "hi" });
         let id = call(&state, "create_comment", args).unwrap()["id"].clone();
         assert_eq!(other_tab.try_recv().unwrap().name, events::COMMENTS_CHANGED);
-        call(&state, "update_comment", json!({ "commentId": id, "body": "edited" })).unwrap();
-        call(&state, "update_comment_state", json!({ "commentId": id, "state": "resolved" })).unwrap();
+        call(
+            &state,
+            "update_comment",
+            json!({ "commentId": id, "body": "edited" }),
+        )
+        .unwrap();
+        call(
+            &state,
+            "update_comment_state",
+            json!({ "commentId": id, "state": "resolved" }),
+        )
+        .unwrap();
         call(&state, "delete_comment", json!({ "commentId": id })).unwrap();
         for _ in 0..3 {
             assert_eq!(other_tab.try_recv().unwrap().name, events::COMMENTS_CHANGED);
@@ -1105,7 +1174,13 @@ mod tests {
         let fixture = FixtureRepo::standard_review_fixture();
         let dir = tempfile::tempdir().unwrap();
         let state = state_for(&fixture, &dir);
-        let user = |id: &str| AmpUser { id: id.to_owned(), display_name: id.to_owned(), email: None, is_owner: false, owner_configured: false };
+        let user = |id: &str| AmpUser {
+            id: id.to_owned(),
+            display_name: id.to_owned(),
+            email: None,
+            is_owner: false,
+            owner_configured: false,
+        };
         let (ada, grace) = (user("ada"), user("grace"));
         let repo_path = fixture.path();
         let opened = call(
@@ -1129,14 +1204,43 @@ mod tests {
         let adas = create(Some(&ada));
         let agents = create(None);
 
-        let err = call_as(&state, Some(&grace), "update_comment", json!({ "commentId": adas, "body": "y" }))
-            .unwrap_err();
+        let err = call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": adas, "body": "y" }),
+        )
+        .unwrap_err();
         assert!(err.contains("Only ada"), "{err}");
-        call_as(&state, Some(&grace), "delete_comment", json!({ "commentId": adas })).unwrap_err();
+        call_as(
+            &state,
+            Some(&grace),
+            "delete_comment",
+            json!({ "commentId": adas }),
+        )
+        .unwrap_err();
         call_as(&state, None, "delete_comment", json!({ "commentId": adas })).unwrap_err();
-        call_as(&state, Some(&ada), "update_comment", json!({ "commentId": adas, "body": "y" })).unwrap();
-        call_as(&state, Some(&grace), "update_comment", json!({ "commentId": agents, "body": "z" })).unwrap();
-        call_as(&state, Some(&grace), "delete_comment", json!({ "commentId": agents })).unwrap();
+        call_as(
+            &state,
+            Some(&ada),
+            "update_comment",
+            json!({ "commentId": adas, "body": "y" }),
+        )
+        .unwrap();
+        call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": agents, "body": "z" }),
+        )
+        .unwrap();
+        call_as(
+            &state,
+            Some(&grace),
+            "delete_comment",
+            json!({ "commentId": agents }),
+        )
+        .unwrap();
 
         call_as(
             &state,
@@ -1146,13 +1250,21 @@ mod tests {
         )
         .unwrap();
         let marks = |who: Option<&AmpUser>| {
-            call_as(&state, who, "list_reviewed_files", json!({ "reviewId": review_id }))
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len()
+            call_as(
+                &state,
+                who,
+                "list_reviewed_files",
+                json!({ "reviewId": review_id }),
+            )
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
         };
-        assert_eq!((marks(Some(&ada)), marks(Some(&grace)), marks(None)), (1, 0, 0));
+        assert_eq!(
+            (marks(Some(&ada)), marks(Some(&grace)), marks(None)),
+            (1, 0, 0)
+        );
     }
 
     /// The owner (by id, else by email) may edit and delete anyone's
@@ -1171,7 +1283,10 @@ mod tests {
         let by_email = Owner::new(None, Some("Sky@Example.com".into()));
         let user = |o: &Owner, id, email| AmpUser::from_headers(&headers(id, email), o).unwrap();
         assert!(user(&by_id, "sky", "a@b.c").is_owner);
-        assert!(!user(&by_id, "grace", "other@x.com").is_owner, "the id wins over the email");
+        assert!(
+            !user(&by_id, "grace", "other@x.com").is_owner,
+            "the id wins over the email"
+        );
         assert!(user(&by_email, "u1", "sky@EXAMPLE.com").is_owner);
         assert!(!user(&by_email, "u2", "grace@example.com").is_owner);
         assert!(!user(&Owner::new(Some(" ".into()), None), "u3", "x").is_owner);
@@ -1199,15 +1314,50 @@ mod tests {
         let graces = create(&grace);
         let skys = create(&sky);
 
-        let edited =
-            call_as(&state, Some(&sky), "update_comment", json!({ "commentId": graces, "body": "fixed" })).unwrap();
-        assert_eq!((&edited["author"], &edited["editedBy"]), (&json!("grace"), &json!("sky")));
-        let own = call_as(&state, Some(&grace), "update_comment", json!({ "commentId": graces, "body": "mine" }))
-            .unwrap();
-        assert_eq!(own["editedBy"], Value::Null, "the author's own edit clears it");
-        call_as(&state, Some(&grace), "update_comment", json!({ "commentId": skys, "body": "y" })).unwrap_err();
-        call_as(&state, Some(&grace), "delete_comment", json!({ "commentId": skys })).unwrap_err();
-        call_as(&state, Some(&sky), "delete_comment", json!({ "commentId": graces })).unwrap();
+        let edited = call_as(
+            &state,
+            Some(&sky),
+            "update_comment",
+            json!({ "commentId": graces, "body": "fixed" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (&edited["author"], &edited["editedBy"]),
+            (&json!("grace"), &json!("sky"))
+        );
+        let own = call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": graces, "body": "mine" }),
+        )
+        .unwrap();
+        assert_eq!(
+            own["editedBy"],
+            Value::Null,
+            "the author's own edit clears it"
+        );
+        call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": skys, "body": "y" }),
+        )
+        .unwrap_err();
+        call_as(
+            &state,
+            Some(&grace),
+            "delete_comment",
+            json!({ "commentId": skys }),
+        )
+        .unwrap_err();
+        call_as(
+            &state,
+            Some(&sky),
+            "delete_comment",
+            json!({ "commentId": graces }),
+        )
+        .unwrap();
     }
 
     /// With an owner configured, comments with no stored author (the app's,
@@ -1241,22 +1391,66 @@ mod tests {
                         "comment": { "reviewId": review_id, "level": "review", "body": "x", "author": author } }))
                 .unwrap()["id"].clone()
         };
-        let (apps, agents, amps) =
-            (unattributed(&state, "reviewer"), unattributed(&state, "agent"), unattributed(&state, "Amp"));
+        let (apps, agents, amps) = (
+            unattributed(&state, "reviewer"),
+            unattributed(&state, "agent"),
+            unattributed(&state, "Amp"),
+        );
 
         // No owner configured: anyone, as before.
-        call_as(&state, Some(&grace), "update_comment", json!({ "commentId": apps, "body": "a" })).unwrap();
+        call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": apps, "body": "a" }),
+        )
+        .unwrap();
 
         state.owner = owner.clone();
-        let err = call_as(&state, Some(&grace), "update_comment", json!({ "commentId": apps, "body": "b" }))
-            .unwrap_err();
+        let err = call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": apps, "body": "b" }),
+        )
+        .unwrap_err();
         assert!(err.contains("Only the thread owner"), "{err}");
-        call_as(&state, Some(&grace), "delete_comment", json!({ "commentId": apps })).unwrap_err();
+        call_as(
+            &state,
+            Some(&grace),
+            "delete_comment",
+            json!({ "commentId": apps }),
+        )
+        .unwrap_err();
         call_as(&state, None, "delete_comment", json!({ "commentId": apps })).unwrap_err();
-        call_as(&state, Some(&grace), "update_comment", json!({ "commentId": agents, "body": "c" })).unwrap();
-        call_as(&state, Some(&grace), "delete_comment", json!({ "commentId": amps })).unwrap();
-        call_as(&state, Some(&sky), "update_comment", json!({ "commentId": apps, "body": "d" })).unwrap();
-        call_as(&state, Some(&sky), "delete_comment", json!({ "commentId": apps })).unwrap();
+        call_as(
+            &state,
+            Some(&grace),
+            "update_comment",
+            json!({ "commentId": agents, "body": "c" }),
+        )
+        .unwrap();
+        call_as(
+            &state,
+            Some(&grace),
+            "delete_comment",
+            json!({ "commentId": amps }),
+        )
+        .unwrap();
+        call_as(
+            &state,
+            Some(&sky),
+            "update_comment",
+            json!({ "commentId": apps, "body": "d" }),
+        )
+        .unwrap();
+        call_as(
+            &state,
+            Some(&sky),
+            "delete_comment",
+            json!({ "commentId": apps }),
+        )
+        .unwrap();
         assert!(grace.owner_configured && !grace.is_owner && sky.is_owner);
     }
 
@@ -1266,9 +1460,19 @@ mod tests {
     fn a_missing_display_name_falls_back_to_the_email() {
         let mut h = HeaderMap::new();
         h.insert("x-amp-user-id", "user_01abc".parse().unwrap());
-        assert_eq!(AmpUser::from_headers(&h, &Owner::default()).unwrap().display_name, "Amp user");
+        assert_eq!(
+            AmpUser::from_headers(&h, &Owner::default())
+                .unwrap()
+                .display_name,
+            "Amp user"
+        );
         h.insert("x-amp-user-email", "skyler@example.com".parse().unwrap());
-        assert_eq!(AmpUser::from_headers(&h, &Owner::default()).unwrap().display_name, "skyler");
+        assert_eq!(
+            AmpUser::from_headers(&h, &Owner::default())
+                .unwrap()
+                .display_name,
+            "skyler"
+        );
     }
 
     /// load_review answers what the separate calls would, in one: the
@@ -1280,7 +1484,13 @@ mod tests {
         let fixture = FixtureRepo::standard_review_fixture();
         let dir = tempfile::tempdir().unwrap();
         let state = state_for(&fixture, &dir);
-        let ada = AmpUser { id: "ada".into(), display_name: "Ada".into(), email: None, is_owner: false, owner_configured: false };
+        let ada = AmpUser {
+            id: "ada".into(),
+            display_name: "Ada".into(),
+            email: None,
+            is_owner: false,
+            owner_configured: false,
+        };
         let repo_path = fixture.path();
         let spec = json!({ "repoPath": repo_path, "base": "main", "head": "feature", "mode": "committed" });
         let load = |who: Option<&AmpUser>| {
@@ -1321,11 +1531,18 @@ mod tests {
                 .collect()
         };
         let for_ada = load(Some(&ada));
-        assert_eq!(for_ada["review"]["id"], review_id, "resumes, not a new review");
+        assert_eq!(
+            for_ada["review"]["id"], review_id,
+            "resumes, not a new review"
+        );
         assert_eq!(for_ada["comments"][0]["body"], "why?");
         assert_eq!(for_ada["anchors"][0]["status"], "anchored");
         assert_eq!(for_ada["reviewedFiles"].as_array().unwrap().len(), 1);
-        assert_eq!(prefetched(&for_ada), vec!["d.txt"], "Ada's reviewed file stays collapsed");
+        assert_eq!(
+            prefetched(&for_ada),
+            vec!["d.txt"],
+            "Ada's reviewed file stays collapsed"
+        );
 
         let for_grace = load(None);
         assert_eq!(for_grace["reviewedFiles"].as_array().unwrap().len(), 0);
@@ -1333,12 +1550,18 @@ mod tests {
         let mut args = spec.clone();
         args["path"] = json!("code.txt");
         args["ignoreWhitespace"] = json!(false);
-        assert_eq!(for_grace["fileDiffs"][0], call(&state, "get_file_diff", args).unwrap());
+        assert_eq!(
+            for_grace["fileDiffs"][0],
+            call(&state, "get_file_diff", args).unwrap()
+        );
 
         let mut args = spec;
         args["reviewId"] = json!(review_id);
         let reloaded = call(&state, "reload_comments", args).unwrap();
-        assert_eq!((&reloaded["anchors"], &reloaded["comments"]), (&for_ada["anchors"], &for_ada["comments"]));
+        assert_eq!(
+            (&reloaded["anchors"], &reloaded["comments"]),
+            (&for_ada["anchors"], &for_ada["comments"])
+        );
     }
 
     /// Until the viewer picks a mode (cookie `auto`, or none), the inlined
@@ -1360,7 +1583,10 @@ mod tests {
         fixture.write("agent.txt", "uncommitted\n");
         assert_eq!(inlined_mode(None), "all");
         assert_eq!(inlined_mode(Some("prologue-view=auto.0")), "all");
-        assert_eq!(inlined_mode(Some("x=1; prologue-view=committed.0")), "committed");
+        assert_eq!(
+            inlined_mode(Some("x=1; prologue-view=committed.0")),
+            "committed"
+        );
     }
 
     /// The page inlines user-written comment text in a <script>; a body
@@ -1369,7 +1595,10 @@ mod tests {
     fn inlined_boot_state_cannot_close_its_script() {
         let body = json!({ "body": "</script><script>alert(1)</script> & <!--" });
         let inlined = boot::script_json(&body);
-        assert!(!inlined.contains('<') && !inlined.contains('>'), "{inlined}");
+        assert!(
+            !inlined.contains('<') && !inlined.contains('>'),
+            "{inlined}"
+        );
         assert_eq!(serde_json::from_str::<Value>(&inlined).unwrap(), body);
     }
 
@@ -1385,7 +1614,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dist = dir.path().join("dist");
         std::fs::create_dir_all(dist.join("assets")).unwrap();
-        std::fs::write(dist.join("index.html"), "<html><head></head><body></body></html>").unwrap();
+        std::fs::write(
+            dist.join("index.html"),
+            "<html><head></head><body></body></html>",
+        )
+        .unwrap();
         std::fs::write(dist.join("assets/index-abc123.js"), "export {}").unwrap();
         let mut state = state_for(&fixture, &dir);
         state.dist = dist.clone();
@@ -1403,15 +1636,23 @@ mod tests {
 
         let asset = get("/assets/index-abc123.js").await;
         assert_eq!(asset.status(), StatusCode::OK);
-        assert_eq!(cache(&asset).as_deref(), Some("public, max-age=31536000, immutable"));
+        assert_eq!(
+            cache(&asset).as_deref(),
+            Some("public, max-age=31536000, immutable")
+        );
         let missing = get("/assets/index-gone.js").await;
-        assert_eq!((missing.status(), cache(&missing)), (StatusCode::NOT_FOUND, None));
+        assert_eq!(
+            (missing.status(), cache(&missing)),
+            (StatusCode::NOT_FOUND, None)
+        );
         assert_eq!(get("/favicon.ico").await.status(), StatusCode::NOT_FOUND);
         for page in ["/", "/some/client/route"] {
             let res = get(page).await;
             assert_eq!(res.status(), StatusCode::OK, "{page}");
             assert_eq!(cache(&res).as_deref(), Some("no-cache"), "{page}");
-            let html = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            let html = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
             let html = String::from_utf8_lossy(&html);
             assert!(html.contains(r#"id="prologue-boot""#), "{page}");
             assert!(html.starts_with(r#"<html data-ui="web">"#), "{page}");
@@ -1433,9 +1674,18 @@ mod tests {
             std::fs::write(dist.join("index.html"), html).unwrap();
             dist
         };
-        let old = build_id(&write("v1", r#"<script src="/assets/index-aaa.js"></script>"#));
-        let new = build_id(&write("v2", r#"<script src="/assets/index-bbb.js"></script>"#));
-        let same = build_id(&write("v3", r#"<script src="/assets/index-aaa.js"></script>"#));
+        let old = build_id(&write(
+            "v1",
+            r#"<script src="/assets/index-aaa.js"></script>"#,
+        ));
+        let new = build_id(&write(
+            "v2",
+            r#"<script src="/assets/index-bbb.js"></script>"#,
+        ));
+        let same = build_id(&write(
+            "v3",
+            r#"<script src="/assets/index-aaa.js"></script>"#,
+        ));
         assert_eq!(old.len(), 16);
         assert_ne!(old, new);
         assert_eq!(old, same);
@@ -1444,11 +1694,20 @@ mod tests {
         let mut state = state_for(&fixture, &dir);
         state.build = new.clone();
         let app = router(Arc::new(state), dir.path());
-        let res = app.oneshot(Request::get("/api/events").body(Body::empty()).unwrap()).await.unwrap();
+        let res = app
+            .oneshot(Request::get("/api/events").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
         let mut body = res.into_body().into_data_stream();
         let first = String::from_utf8(body.next().await.unwrap().unwrap().to_vec()).unwrap();
         assert!(first.starts_with("event: hello\n"), "{first}");
-        let data: Value = serde_json::from_str(first.lines().find_map(|l| l.strip_prefix("data: ")).unwrap()).unwrap();
+        let data: Value = serde_json::from_str(
+            first
+                .lines()
+                .find_map(|l| l.strip_prefix("data: "))
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(data["build"], json!(new));
     }
 
@@ -1464,7 +1723,10 @@ mod tests {
         assert_eq!(update(true, Some("3")), None);
         assert_eq!(update(true, Some("4")), None);
         let unversioned = update(true, None).unwrap();
-        assert_eq!((unversioned.current, unversioned.latest, unversioned.direct), (None, 3, false));
+        assert_eq!(
+            (unversioned.current, unversioned.latest, unversioned.direct),
+            (None, 3, false)
+        );
         let older = update(true, Some("2")).unwrap();
         assert_eq!((older.current, older.direct), (Some(2), true));
         // Garbage reads as no version: the copy fallback still works.

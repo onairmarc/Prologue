@@ -29,7 +29,11 @@ use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "prologue", version, about = "Command-line access to Prologue code reviews")]
+#[command(
+    name = "prologue",
+    version,
+    about = "Command-line access to Prologue code reviews"
+)]
 struct Cli {
     /// Path to reviews.db (default: the Prologue app's database)
     #[arg(long, global = true, value_name = "PATH")]
@@ -255,7 +259,11 @@ fn attempted_lifecycle_verb(err: &clap::Error) -> Option<String> {
 
 fn confirm_send_text(send_id: &str, confirmed: amp_sends::Confirmed) -> String {
     let ids = |send: &amp_sends::AmpSend| {
-        send.comment_ids.iter().map(|id| format!("C{id}")).collect::<Vec<_>>().join(", ")
+        send.comment_ids
+            .iter()
+            .map(|id| format!("C{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
     match confirmed {
         amp_sends::Confirmed::Now { send, was } => format!(
@@ -269,7 +277,11 @@ fn confirm_send_text(send_id: &str, confirmed: amp_sends::Confirmed) -> String {
             }
         ),
         amp_sends::Confirmed::Already(send) => {
-            format!("Send {send_id} was already confirmed: {} (review {})\n", ids(&send), send.review_id)
+            format!(
+                "Send {send_id} was already confirmed: {} (review {})\n",
+                ids(&send),
+                send.review_id
+            )
         }
         amp_sends::Confirmed::Unknown => {
             format!("note: no Send to Amp has id {send_id} in this database — nothing to confirm\n")
@@ -298,18 +310,24 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Comment { .. }
         | Command::Reply { .. }
         | Command::ImportReplies { .. }
-        | Command::ConfirmSend { .. } => {
-            db::open_reviews_db_for_write(&db_path)?
-        }
+        | Command::ConfirmSend { .. } => db::open_reviews_db_for_write(&db_path)?,
         _ => db::open_reviews_db(&db_path)?,
     };
     let cwd = std::env::current_dir()
         .map_err(|e| format!("Cannot determine the working directory: {e}"))?;
 
     match cli.command {
-        Command::Reviews { repo, all, archived, json } => {
-            let cwd_repo =
-                if all || repo.is_some() { None } else { resolve::containing_workdir(&cwd) };
+        Command::Reviews {
+            repo,
+            all,
+            archived,
+            json,
+        } => {
+            let cwd_repo = if all || repo.is_some() {
+                None
+            } else {
+                resolve::containing_workdir(&cwd)
+            };
             // A cwd outside any repository falls back to the unscoped list:
             // this command is the discovery escape hatch other errors point at.
             if !json && !all && repo.is_none() && cwd_repo.is_none() {
@@ -334,7 +352,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 print_text(&reviews_table(&conn, &reviews)?);
             }
         }
-        Command::Show { review, file, diff, open, json } => {
+        Command::Show {
+            review,
+            file,
+            diff,
+            open,
+            json,
+        } => {
             let review = resolve::resolve_review(&conn, review.as_deref(), &cwd)?;
             if diff {
                 // `requires` guarantees --file is present.
@@ -347,10 +371,12 @@ fn run(cli: Cli) -> Result<(), String> {
             } else {
                 let mut data = show::show_data(&conn, review)?;
                 if let Some(path) = &file {
-                    data.threads.retain(|t| t.root.file_path.as_deref() == Some(path));
+                    data.threads
+                        .retain(|t| t.root.file_path.as_deref() == Some(path));
                 }
                 if open {
-                    data.threads.retain(|t| t.root.state == review::CommentState::Open);
+                    data.threads
+                        .retain(|t| t.root.state == review::CommentState::Open);
                 }
                 if json {
                     print_json(&data)?;
@@ -385,13 +411,26 @@ fn run(cli: Cli) -> Result<(), String> {
                 .write_all(text.as_bytes())
                 .map_err(|e| format!("Failed to write output: {e}"))?;
         }
-        Command::Comment { review, file, line, side, body, author, json } => {
+        Command::Comment {
+            review,
+            file,
+            line,
+            side,
+            body,
+            author,
+            json,
+        } => {
             validate_author(&author)?;
             let review = resolve::resolve_review(&conn, review.as_deref(), &cwd)?;
             let (level, start_line, end_line, side) = match (&file, &line) {
                 (Some(_), Some(range)) => {
                     let (start, end) = parse_line_range(range)?;
-                    (CommentLevel::Line, Some(start), Some(end), Some(side.into()))
+                    (
+                        CommentLevel::Line,
+                        Some(start),
+                        Some(end),
+                        Some(side.into()),
+                    )
                 }
                 (Some(_), None) => (CommentLevel::File, None, None, None),
                 // clap's `requires` keeps --line from appearing without --file.
@@ -416,7 +455,12 @@ fn run(cli: Cli) -> Result<(), String> {
             .map_err(|e| with_anchor_hint(e, file.as_deref()))?;
             print_created(&created, json)?;
         }
-        Command::Reply { comment, body, author, json } => {
+        Command::Reply {
+            comment,
+            body,
+            author,
+            json,
+        } => {
             validate_author(&author)?;
             let parent_id = parse_comment_id(&comment)?;
             let review = review_of_comment(&conn, parent_id)?;
@@ -438,7 +482,14 @@ fn run(cli: Cli) -> Result<(), String> {
             )?;
             print_created(&created, json)?;
         }
-        Command::ImportReplies { review, base64, file, author, dry_run, json } => {
+        Command::ImportReplies {
+            review,
+            base64,
+            file,
+            author,
+            dry_run,
+            json,
+        } => {
             validate_author(&author)?;
             let block = match base64 {
                 Some(data) => replies::parse_base64_payload(&data)?,
@@ -460,7 +511,10 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
         Command::ConfirmSend { send_id } => {
-            print_text(&confirm_send_text(&send_id, amp_sends::confirm_send(&conn, &send_id)?));
+            print_text(&confirm_send_text(
+                &send_id,
+                amp_sends::confirm_send(&conn, &send_id)?,
+            ));
         }
     }
     Ok(())
@@ -483,12 +537,22 @@ fn read_input(file: Option<&std::path::Path>) -> Result<String, String> {
 
 fn import_report_text(report: &ImportReport) -> String {
     let mut out = String::new();
-    let verb = if report.dry_run { "would reply" } else { "replied" };
+    let verb = if report.dry_run {
+        "would reply"
+    } else {
+        "replied"
+    };
     for reply in &report.replies {
-        let sha = reply.commit_sha.as_deref().map_or("review head".to_owned(), |s| {
-            s.get(..7).unwrap_or(s).to_owned()
-        });
-        let id = reply.reply_id.map(|id| format!(" (C{id})")).unwrap_or_default();
+        let sha = reply
+            .commit_sha
+            .as_deref()
+            .map_or("review head".to_owned(), |s| {
+                s.get(..7).unwrap_or(s).to_owned()
+            });
+        let id = reply
+            .reply_id
+            .map(|id| format!(" (C{id})"))
+            .unwrap_or_default();
         let first_line = reply.body.lines().next().unwrap_or("");
         writeln!(out, "C{} {verb}{id} @ {sha}: {first_line}", reply.thread_id).unwrap();
     }
@@ -496,10 +560,18 @@ fn import_report_text(report: &ImportReport) -> String {
         writeln!(out, "C{} skipped: {}", skip.thread_id, skip.reason).unwrap();
     }
     if !report.unanswered.is_empty() {
-        let ids: Vec<String> = report.unanswered.iter().map(|id| format!("C{id}")).collect();
+        let ids: Vec<String> = report
+            .unanswered
+            .iter()
+            .map(|id| format!("C{id}"))
+            .collect();
         writeln!(out, "no reply for open thread(s): {}", ids.join(", ")).unwrap();
     }
-    let summary = if report.dry_run { "Dry run — nothing written" } else { "Done" };
+    let summary = if report.dry_run {
+        "Dry run — nothing written"
+    } else {
+        "Done"
+    };
     writeln!(
         out,
         "{summary}: {} {verb}, {} skipped (review {})",
@@ -539,15 +611,21 @@ fn validate_author(author: &str) -> Result<(), String> {
 
 /// `42` or `42-45` → (42, 45).
 fn parse_line_range(arg: &str) -> Result<(u32, u32), String> {
-    let bad = || format!("Cannot parse line range '{arg}' — expected a line like 42 or a range like 42-45");
+    let bad = || {
+        format!("Cannot parse line range '{arg}' — expected a line like 42 or a range like 42-45")
+    };
     let (start, end) = match arg.split_once('-') {
         Some((s, e)) => (s, e),
         None => (arg, arg),
     };
-    let (start, end): (u32, u32) =
-        (start.parse().map_err(|_| bad())?, end.parse().map_err(|_| bad())?);
+    let (start, end): (u32, u32) = (
+        start.parse().map_err(|_| bad())?,
+        end.parse().map_err(|_| bad())?,
+    );
     if start < 1 || start > end {
-        return Err(format!("Invalid line range '{arg}' — start must be ≥ 1 and ≤ end"));
+        return Err(format!(
+            "Invalid line range '{arg}' — start must be ≥ 1 and ≤ end"
+        ));
     }
     Ok((start, end))
 }
@@ -562,8 +640,10 @@ fn review_of_comment(conn: &Connection, comment_id: i64) -> Result<Review, Strin
 /// Anchor-capture failures usually mean the caller's view of the diff is
 /// stale; point at the re-read helper.
 fn with_anchor_hint(err: CoreError, file: Option<&str>) -> String {
-    let anchor_error =
-        matches!(err, CoreError::SelectionCrossesHunks | CoreError::NoDiffLines { .. });
+    let anchor_error = matches!(
+        err,
+        CoreError::SelectionCrossesHunks | CoreError::NoDiffLines { .. }
+    );
     match (anchor_error, file) {
         (true, Some(path)) => format!(
             "{err}\nThe diff may have changed since you read it — re-read current line \
@@ -668,8 +748,15 @@ mod tests {
     #[test]
     fn cli_surface_parses_as_documented() {
         Cli::try_parse_from(["prologue", "reviews"]).unwrap();
-        Cli::try_parse_from(["prologue", "reviews", "--repo", "my-app", "--archived", "--json"])
-            .unwrap();
+        Cli::try_parse_from([
+            "prologue",
+            "reviews",
+            "--repo",
+            "my-app",
+            "--archived",
+            "--json",
+        ])
+        .unwrap();
         Cli::try_parse_from(["prologue", "reviews", "--all"]).unwrap();
         Cli::try_parse_from(["prologue", "reviews", "--all", "--archived", "--json"]).unwrap();
         // --all and --repo are competing scopes.
@@ -708,37 +795,55 @@ mod tests {
         assert!(Cli::try_parse_from(["prologue", "export", "7"]).is_err());
 
         Cli::try_parse_from(["prologue", "comment", "--body", "overall note"]).unwrap();
-        Cli::try_parse_from(["prologue", "comment", "7", "--file", "src/a.rs", "--body", "x"])
-            .unwrap();
+        Cli::try_parse_from([
+            "prologue", "comment", "7", "--file", "src/a.rs", "--body", "x",
+        ])
+        .unwrap();
         Cli::try_parse_from([
             "prologue", "comment", "--file", "src/a.rs", "--line", "42-45", "--side", "old",
             "--body", "x", "--author", "skyler", "--json",
         ])
         .unwrap();
         // --line needs --file; --side needs --line; --body is required.
-        assert!(Cli::try_parse_from(["prologue", "comment", "--line", "42", "--body", "x"]).is_err());
         assert!(
-            Cli::try_parse_from(["prologue", "comment", "--file", "a", "--side", "old", "--body", "x"])
-                .is_err()
+            Cli::try_parse_from(["prologue", "comment", "--line", "42", "--body", "x"]).is_err()
         );
+        assert!(Cli::try_parse_from([
+            "prologue", "comment", "--file", "a", "--side", "old", "--body", "x"
+        ])
+        .is_err());
         assert!(Cli::try_parse_from(["prologue", "comment"]).is_err());
 
         Cli::try_parse_from(["prologue", "reply", "C12", "--body", "done"]).unwrap();
-        Cli::try_parse_from(["prologue", "reply", "12", "--body", "done", "--author", "agent"])
-            .unwrap();
+        Cli::try_parse_from([
+            "prologue", "reply", "12", "--body", "done", "--author", "agent",
+        ])
+        .unwrap();
         assert!(Cli::try_parse_from(["prologue", "reply", "--body", "done"]).is_err());
         assert!(Cli::try_parse_from(["prologue", "reply", "C12"]).is_err());
 
         Cli::try_parse_from(["prologue", "import-replies"]).unwrap();
         Cli::try_parse_from([
-            "prologue", "import-replies", "7", "--file", "-", "--author", "amp", "--dry-run",
+            "prologue",
+            "import-replies",
+            "7",
+            "--file",
+            "-",
+            "--author",
+            "amp",
+            "--dry-run",
             "--json",
         ])
         .unwrap();
         Cli::try_parse_from(["prologue", "import-replies", "--base64", "eyJ9"]).unwrap();
         // One input at a time.
         assert!(Cli::try_parse_from([
-            "prologue", "import-replies", "--base64", "eyJ9", "--file", "x.json",
+            "prologue",
+            "import-replies",
+            "--base64",
+            "eyJ9",
+            "--file",
+            "x.json",
         ])
         .is_err());
     }
@@ -759,9 +864,11 @@ mod tests {
         drop(conn);
         let db = path.to_str().unwrap();
         for _ in 0..2 {
-            run(Cli::try_parse_from(["prologue", "--db", db, "confirm-send", "s-1"]).unwrap()).unwrap();
+            run(Cli::try_parse_from(["prologue", "--db", db, "confirm-send", "s-1"]).unwrap())
+                .unwrap();
         }
-        run(Cli::try_parse_from(["prologue", "--db", db, "confirm-send", "nope"]).unwrap()).unwrap();
+        run(Cli::try_parse_from(["prologue", "--db", db, "confirm-send", "nope"]).unwrap())
+            .unwrap();
         let conn = prologue_core::db::open(&path).unwrap();
         let send = amp_sends::get_send(&conn, "s-1").unwrap().unwrap();
         assert_eq!(send.state, amp_sends::SendState::Sent);
@@ -780,9 +887,8 @@ mod tests {
             Command::Reply { author, .. } => assert_eq!(author, "agent"),
             _ => panic!("parsed as the wrong command"),
         }
-        let cli =
-            Cli::try_parse_from(["prologue", "comment", "--body", "x", "--author", "skyler"])
-                .unwrap();
+        let cli = Cli::try_parse_from(["prologue", "comment", "--body", "x", "--author", "skyler"])
+            .unwrap();
         match cli.command {
             Command::Comment { author, .. } => assert_eq!(author, "skyler"),
             _ => panic!("parsed as the wrong command"),
@@ -888,11 +994,21 @@ mod tests {
 
     #[test]
     fn anchor_errors_carry_the_reread_hint() {
-        let no_lines =
-            CoreError::NoDiffLines { path: "a.rs".to_owned(), start: 5, end: 6, side: "new" };
+        let no_lines = CoreError::NoDiffLines {
+            path: "a.rs".to_owned(),
+            start: 5,
+            end: 6,
+            side: "new",
+        };
         let hinted = with_anchor_hint(no_lines, Some("a.rs"));
-        assert!(hinted.contains("No diff lines at a.rs:5-6 (new) to comment on"), "{hinted}");
-        assert!(hinted.contains("prologue show --file a.rs --diff"), "{hinted}");
+        assert!(
+            hinted.contains("No diff lines at a.rs:5-6 (new) to comment on"),
+            "{hinted}"
+        );
+        assert!(
+            hinted.contains("prologue show --file a.rs --diff"),
+            "{hinted}"
+        );
         let hinted = with_anchor_hint(CoreError::SelectionCrossesHunks, Some("a.rs"));
         assert!(hinted.contains("cannot cross hunk boundaries"), "{hinted}");
         assert!(hinted.contains("try again"), "{hinted}");
@@ -903,10 +1019,22 @@ mod tests {
 
     #[test]
     fn format_aliases_map_onto_the_export_formats() {
-        assert!(matches!(ExportFormat::from(FormatArg::Md), ExportFormat::Markdown));
-        assert!(matches!(ExportFormat::from(FormatArg::Json), ExportFormat::Json));
-        assert!(matches!(ExportFormat::from(FormatArg::PromptMd), ExportFormat::PromptMarkdown));
-        assert!(matches!(ExportFormat::from(FormatArg::PromptJson), ExportFormat::PromptJson));
+        assert!(matches!(
+            ExportFormat::from(FormatArg::Md),
+            ExportFormat::Markdown
+        ));
+        assert!(matches!(
+            ExportFormat::from(FormatArg::Json),
+            ExportFormat::Json
+        ));
+        assert!(matches!(
+            ExportFormat::from(FormatArg::PromptMd),
+            ExportFormat::PromptMarkdown
+        ));
+        assert!(matches!(
+            ExportFormat::from(FormatArg::PromptJson),
+            ExportFormat::PromptJson
+        ));
         assert!(matches!(
             ExportFormat::from(FormatArg::RemotePromptMd),
             ExportFormat::RemotePromptMarkdown
@@ -929,12 +1057,22 @@ mod tests {
             assert_eq!(err.kind(), clap::error::ErrorKind::InvalidSubcommand);
         }
         // The lifecycle verbs map to the explanation; other unknowns don't.
-        let err = Cli::try_parse_from(["prologue", "resolve", "C1"]).err().unwrap();
+        let err = Cli::try_parse_from(["prologue", "resolve", "C1"])
+            .err()
+            .unwrap();
         let verb = attempted_lifecycle_verb(&err).expect("resolve must be intercepted");
         let message = lifecycle_error(&verb);
-        assert!(message.contains("manual actions in the Prologue app"), "{message}");
-        assert!(message.contains("let the reviewer close the thread"), "{message}");
-        let err = Cli::try_parse_from(["prologue", "frobnicate"]).err().unwrap();
+        assert!(
+            message.contains("manual actions in the Prologue app"),
+            "{message}"
+        );
+        assert!(
+            message.contains("let the reviewer close the thread"),
+            "{message}"
+        );
+        let err = Cli::try_parse_from(["prologue", "frobnicate"])
+            .err()
+            .unwrap();
         assert_eq!(attempted_lifecycle_verb(&err), None);
     }
 }

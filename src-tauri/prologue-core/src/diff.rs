@@ -207,7 +207,13 @@ impl<'a> RepoDiff<'a> {
     ) -> Result<Self, String> {
         let (diff, merge_base, head_id) =
             build_diff(repo, &spec.base, &spec.head, spec.mode, ignore_whitespace)?;
-        Ok(RepoDiff { repo, spec, diff, merge_base, head_id })
+        Ok(RepoDiff {
+            repo,
+            spec,
+            diff,
+            merge_base,
+            head_id,
+        })
     }
 
     /// SHA of merge-base(base, head) — the commit the diff is computed
@@ -246,8 +252,14 @@ impl<'a> RepoDiff<'a> {
             total_additions += additions;
             total_deletions += deletions;
             let path = new_path(&delta)?;
-            let fingerprint =
-                file_fingerprint(self.repo, &self.spec.head, self.spec.mode, &delta, status, &path);
+            let fingerprint = file_fingerprint(
+                self.repo,
+                &self.spec.head,
+                self.spec.mode,
+                &delta,
+                status,
+                &path,
+            );
             files.push(FileSummary {
                 path,
                 old_path: rename_old_path(&delta, status),
@@ -302,7 +314,9 @@ impl RepoDiff<'_> {
             .enumerate()
             .find_map(|(idx, delta)| {
                 let matches = delta_path_matches(&delta, path);
-                file_status(delta.status()).filter(|_| matches).map(|s| (idx, s))
+                file_status(delta.status())
+                    .filter(|_| matches)
+                    .map(|s| (idx, s))
             })
             .ok_or_else(|| CoreError::NoChangesForFile(path.to_owned()))?;
         let delta = self
@@ -319,9 +333,8 @@ impl RepoDiff<'_> {
         {
             for h in 0..patch.num_hunks() {
                 let (header, old_start, old_lines, new_start, new_lines, line_count) = {
-                    let (hunk, line_count) = patch
-                        .hunk(h)
-                        .map_err(git_err("Failed to read diff hunk"))?;
+                    let (hunk, line_count) =
+                        patch.hunk(h).map_err(git_err("Failed to read diff hunk"))?;
                     (
                         text_of(hunk.header()).trim_end().to_owned(),
                         hunk.old_start(),
@@ -369,9 +382,7 @@ impl RepoDiff<'_> {
         } else {
             new_side_content(self.repo, &self.spec.head, self.spec.mode, &file_path)
                 .ok()
-                .map(|content| {
-                    u32::try_from(text_of(&content).lines().count()).unwrap_or(u32::MAX)
-                })
+                .map(|content| u32::try_from(text_of(&content).lines().count()).unwrap_or(u32::MAX))
         };
 
         Ok(FileDiff {
@@ -494,7 +505,9 @@ fn new_side_content(
             let tree = resolve_commit(repo, head)?
                 .tree()
                 .map_err(git_err("Failed to load branch tree"))?;
-            let entry = tree.get_path(std::path::Path::new(path)).map_err(|_| not_found())?;
+            let entry = tree
+                .get_path(std::path::Path::new(path))
+                .map_err(|_| not_found())?;
             let blob = entry
                 .to_object(repo)
                 .and_then(|obj| obj.peel_to_blob())
@@ -531,9 +544,7 @@ fn confined_workdir_path(workdir: &std::path::Path, path: &str) -> Option<std::p
 
     let rel = std::path::Path::new(path);
     if rel.components().next().is_none()
-        || rel
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
+        || rel.components().any(|c| !matches!(c, Component::Normal(_)))
     {
         return None;
     }
@@ -781,7 +792,8 @@ mod tests {
                 "fingerprint must be raw-content, independent of -w"
             );
             assert!(
-                !f.fingerprint.starts_with("0000000000000000000000000000000000000000:0000"),
+                !f.fingerprint
+                    .starts_with("0000000000000000000000000000000000000000:0000"),
                 "both sides zero for {}: {}",
                 f.path,
                 f.fingerprint
@@ -983,7 +995,12 @@ mod tests {
         let summary = summary_for(&fixture, DiffMode::All);
         assert_eq!(
             paths(&summary),
-            vec!["committed.txt", "staged.txt", "unstaged.txt", "untracked.txt"]
+            vec![
+                "committed.txt",
+                "staged.txt",
+                "unstaged.txt",
+                "untracked.txt"
+            ]
         );
 
         let unstaged = file(&summary, "unstaged.txt");
@@ -1027,7 +1044,11 @@ mod tests {
         assert_eq!(diff.hunks.len(), 1);
 
         let hunk = &diff.hunks[0];
-        assert!(hunk.header.starts_with("@@ -1,3 +1,4 @@"), "{}", hunk.header);
+        assert!(
+            hunk.header.starts_with("@@ -1,3 +1,4 @@"),
+            "{}",
+            hunk.header
+        );
         assert_eq!((hunk.old_start, hunk.old_lines), (1, 3));
         assert_eq!((hunk.new_start, hunk.new_lines), (1, 4));
 
@@ -1270,8 +1291,12 @@ mod tests {
             get_diff_summary(&spec(&fixture, DiffMode::Committed), ignore_whitespace).unwrap()
         };
         let file_diff = |ignore_whitespace: bool| {
-            get_file_diff(&spec(&fixture, DiffMode::Committed), ignore_whitespace, "code.txt")
-                .unwrap()
+            get_file_diff(
+                &spec(&fixture, DiffMode::Committed),
+                ignore_whitespace,
+                "code.txt",
+            )
+            .unwrap()
         };
 
         let full = file(&summary(false), "code.txt").additions;
@@ -1324,12 +1349,18 @@ mod tests {
         assert!(err.contains("File not found"), "{err}");
 
         // A symlink inside the repo pointing outside it.
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, repo_dir.join("innocent.txt")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&outside, repo_dir.join("innocent.txt")).unwrap();
         let err = read("innocent.txt").unwrap_err();
         assert!(err.contains("File not found"), "{err}");
 
         // A symlinked directory inside the repo pointing outside it.
-        std::os::unix::fs::symlink(repo_dir.parent().unwrap(), repo_dir.join("subdir"))
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(repo_dir.parent().unwrap(), repo_dir.join("subdir")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(repo_dir.parent().unwrap(), repo_dir.join("subdir"))
             .unwrap();
         let err = read("subdir/outside-secret.txt").unwrap_err();
         assert!(err.contains("File not found"), "{err}");

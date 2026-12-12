@@ -74,9 +74,13 @@ pub fn list_sends(conn: &Connection, review_id: i64) -> Result<Vec<AmpSend>, Str
 }
 
 pub fn get_send(conn: &Connection, send_id: &str) -> Result<Option<AmpSend>, String> {
-    conn.query_row("SELECT * FROM amp_sends WHERE send_id = ?1", [send_id], row_to_send)
-        .optional()
-        .map_err(db_err)
+    conn.query_row(
+        "SELECT * FROM amp_sends WHERE send_id = ?1",
+        [send_id],
+        row_to_send,
+    )
+    .optional()
+    .map_err(db_err)
 }
 
 /// Record a new send of the review's open thread roots that are neither
@@ -90,7 +94,10 @@ pub fn get_send(conn: &Connection, send_id: &str) -> Result<Option<AmpSend>, Str
 pub fn begin_send(conn: &Connection, review_id: i64, send_id: &str) -> Result<Vec<i64>, String> {
     // Root id → when it was last sent (or is being sent).
     let mut sent_at: BTreeMap<i64, String> = BTreeMap::new();
-    for send in list_sends(conn, review_id)?.into_iter().filter(|s| s.state != SendState::Failed) {
+    for send in list_sends(conn, review_id)?
+        .into_iter()
+        .filter(|s| s.state != SendState::Failed)
+    {
         for id in send.comment_ids {
             let at = sent_at.entry(id).or_default();
             if send.created_at > *at {
@@ -171,7 +178,10 @@ pub fn confirm_send(conn: &Connection, send_id: &str) -> Result<Confirmed, Strin
     )
     .map_err(db_err)?;
     let was = send.state;
-    Ok(Confirmed::Now { send: get_send(conn, send_id)?.unwrap_or(send), was })
+    Ok(Confirmed::Now {
+        send: get_send(conn, send_id)?.unwrap_or(send),
+        was,
+    })
 }
 
 /// Fail every send still `sending` that was recorded at least
@@ -222,9 +232,12 @@ mod tests {
         )
         .unwrap();
         // C1 open root, C2 resolved root, C3 reply to C1, C4 open root.
-        for (state, parent, body) in
-            [("open", None, "one"), ("resolved", None, "two"), ("open", Some(1), "reply"), ("open", None, "four")]
-        {
+        for (state, parent, body) in [
+            ("open", None, "one"),
+            ("resolved", None, "two"),
+            ("open", Some(1), "reply"),
+            ("open", None, "four"),
+        ] {
             conn.execute(
                 "INSERT INTO comments (review_id, level, commit_sha, state, body, parent_id)
                  VALUES (1, 'review', 'sha', ?1, ?2, ?3)",
@@ -248,11 +261,27 @@ mod tests {
         assert_eq!(begin_send(&conn, review, "b").unwrap_err(), NOTHING_TO_SEND);
 
         assert!(fail_send(&conn, "a").unwrap());
-        assert_eq!(begin_send(&conn, review, "b").unwrap(), vec![1, 4], "failed ones are unsent again");
+        assert_eq!(
+            begin_send(&conn, review, "b").unwrap(),
+            vec![1, 4],
+            "failed ones are unsent again"
+        );
 
-        assert!(matches!(confirm_send(&conn, "b").unwrap(), Confirmed::Now { was: SendState::Sending, .. }));
-        assert!(matches!(confirm_send(&conn, "b").unwrap(), Confirmed::Already(_)));
-        assert!(!fail_send(&conn, "b").unwrap(), "a confirmed send never fails");
+        assert!(matches!(
+            confirm_send(&conn, "b").unwrap(),
+            Confirmed::Now {
+                was: SendState::Sending,
+                ..
+            }
+        ));
+        assert!(matches!(
+            confirm_send(&conn, "b").unwrap(),
+            Confirmed::Already(_)
+        ));
+        assert!(
+            !fail_send(&conn, "b").unwrap(),
+            "a confirmed send never fails"
+        );
         assert_eq!(state(&conn, "b"), SendState::Sent);
         assert_eq!(confirm_send(&conn, "nope").unwrap(), Confirmed::Unknown);
         assert_eq!(begin_send(&conn, review, "c").unwrap_err(), NOTHING_TO_SEND);
@@ -265,8 +294,16 @@ mod tests {
         let (_dir, conn, review) = review_with_comments();
         begin_send(&conn, review, "a").unwrap();
         confirm_send(&conn, "a").unwrap();
-        conn.execute("UPDATE comments SET created_at = '2025-12-31T00:00:00.000Z'", []).unwrap();
-        conn.execute("UPDATE amp_sends SET created_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        conn.execute(
+            "UPDATE comments SET created_at = '2025-12-31T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE amp_sends SET created_at = '2026-01-01T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
         let reply = |parent: i64, author: &str, author_id: Option<&str>, at: &str| {
             conn.execute(
                 "INSERT INTO comments (review_id, level, commit_sha, body, parent_id, author, author_id, created_at)
@@ -308,9 +345,18 @@ mod tests {
         begin_send(&conn, review, "new").unwrap();
 
         assert_eq!(expire_sends(&conn, 60).unwrap(), 1);
-        assert_eq!((state(&conn, "old"), state(&conn, "new")), (SendState::Failed, SendState::Sending));
+        assert_eq!(
+            (state(&conn, "old"), state(&conn, "new")),
+            (SendState::Failed, SendState::Sending)
+        );
         // A late confirmation still records that the comments arrived.
-        assert!(matches!(confirm_send(&conn, "old").unwrap(), Confirmed::Now { was: SendState::Failed, .. }));
+        assert!(matches!(
+            confirm_send(&conn, "old").unwrap(),
+            Confirmed::Now {
+                was: SendState::Failed,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -321,7 +367,10 @@ mod tests {
         import_legacy(&conn, &legacy).unwrap();
         let sends = list_sends(&conn, review).unwrap();
         assert_eq!(sends.len(), 1);
-        assert_eq!((sends[0].state, &sends[0].comment_ids), (SendState::Sent, &vec![1]));
+        assert_eq!(
+            (sends[0].state, &sends[0].comment_ids),
+            (SendState::Sent, &vec![1])
+        );
         assert_eq!(begin_send(&conn, review, "a").unwrap(), vec![4]);
     }
 }

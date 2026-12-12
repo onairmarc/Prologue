@@ -74,10 +74,17 @@ fn check_readable_version(conn: &Connection, path: &Path) -> Result<(), String> 
         )
         .map_err(db_err)?;
     if has_migrations == 0 {
-        return Err(format!("{} is not a Prologue reviews database", path.display()));
+        return Err(format!(
+            "{} is not a Prologue reviews database",
+            path.display()
+        ));
     }
     let version: i64 = conn
-        .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |r| r.get(0))
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
         .map_err(db_err)?;
     if version > SCHEMA_VERSION {
         return Err(format!(
@@ -113,8 +120,9 @@ mod tests {
         let path = at_version_db(&dir);
 
         let conn = open_reviews_db(&path).unwrap();
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0)).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM reviews", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 0);
 
         // The connection refuses writes.
@@ -145,7 +153,8 @@ mod tests {
         // A too-new database is refused on the write path too.
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute("INSERT INTO schema_migrations (version) VALUES (999)", []).unwrap();
+            conn.execute("INSERT INTO schema_migrations (version) VALUES (999)", [])
+                .unwrap();
         }
         let err = open_reviews_db_for_write(&path).unwrap_err();
         assert!(err.contains("rebuild prologue"), "{err}");
@@ -157,7 +166,8 @@ mod tests {
         let path = at_version_db(&dir);
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute("INSERT INTO schema_migrations (version) VALUES (999)", []).unwrap();
+            conn.execute("INSERT INTO schema_migrations (version) VALUES (999)", [])
+                .unwrap();
         }
 
         let err = open_reviews_db(&path).unwrap_err();
@@ -195,7 +205,9 @@ mod tests {
         // The refused file was not touched: still v1.
         let conn = Connection::open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, 1);
         drop(conn);
@@ -204,7 +216,9 @@ mod tests {
         open_reviews_db_for_write(&path).unwrap();
         let conn = Connection::open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
     }
@@ -239,9 +253,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = at_version_db(&dir);
 
-        for conn in [open_reviews_db(&path).unwrap(), open_reviews_db_for_write(&path).unwrap()] {
-            let trusted: i64 =
-                conn.pragma_query_value(None, "trusted_schema", |r| r.get(0)).unwrap();
+        for conn in [
+            open_reviews_db(&path).unwrap(),
+            open_reviews_db_for_write(&path).unwrap(),
+        ] {
+            let trusted: i64 = conn
+                .pragma_query_value(None, "trusted_schema", |r| r.get(0))
+                .unwrap();
             assert_eq!(trusted, 0);
             assert!(conn.db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE).unwrap());
         }
@@ -257,7 +275,8 @@ mod tests {
         let foreign = dir.path().join("other.db");
         {
             let conn = Connection::open(&foreign).unwrap();
-            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY);").unwrap();
+            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY);")
+                .unwrap();
         }
         let err = open_reviews_db(&foreign).unwrap_err();
         assert!(err.contains("not a Prologue reviews database"), "{err}");

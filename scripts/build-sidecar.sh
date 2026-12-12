@@ -15,19 +15,25 @@ command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
 TRIPLE="${TAURI_ENV_TARGET_TRIPLE:-$(rustc --print host-tuple)}"
 # The triple is spliced into rm/cp staging paths below — keep it a plain
 # filename token so a hostile build env can't traverse out of binaries/.
-if [[ ! "$TRIPLE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+if [[ ! "$TRIPLE" =~ ^[A-Za-z0-9_.-]+$ || "$TRIPLE" == "." || "$TRIPLE" == ".." ]]; then
   echo "invalid target triple: '$TRIPLE'" >&2
   exit 1
 fi
 
-cargo build --release -p prologue --manifest-path src-tauri/Cargo.toml
-
 mkdir -p src-tauri/binaries
-# Drop the pre-rename staging name so stale copies can't be bundled.
-rm -f "src-tauri/binaries/prologue-$TRIPLE"
-# rm first: cp onto an existing file (e.g. build.rs's non-executable
-# placeholder) keeps the destination's permissions.
-rm -f "src-tauri/binaries/prologue-cli-$TRIPLE"
-cp src-tauri/target/release/prologue "src-tauri/binaries/prologue-cli-$TRIPLE"
-chmod 755 "src-tauri/binaries/prologue-cli-$TRIPLE"
-echo "sidecar staged: src-tauri/binaries/prologue-cli-$TRIPLE"
+SUFFIX=""
+[[ "$TRIPLE" == *-windows-* ]] && SUFFIX=".exe"
+STAGED="src-tauri/binaries/prologue-cli-$TRIPLE$SUFFIX"
+rm -f "$STAGED"
+trap 'rm -f "$STAGED"' ERR
+
+cargo build --release -p prologue --manifest-path src-tauri/Cargo.toml --target "$TRIPLE"
+TARGET_DIR="$(cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml |
+  node -e 'let data=""; process.stdin.on("data", chunk => data += chunk); process.stdin.on("end", () => console.log(JSON.parse(data).target_directory));')"
+case "$OSTYPE" in
+  msys* | cygwin*) TARGET_DIR="$(cygpath -u "$TARGET_DIR")" ;;
+esac
+cp "$TARGET_DIR/$TRIPLE/release/prologue$SUFFIX" "$STAGED"
+chmod 755 "$STAGED"
+trap - ERR
+echo "sidecar staged: $STAGED"

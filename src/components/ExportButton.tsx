@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { errorText, exportReview } from "../ipc";
-import { deliverExport, writeClipboard } from "../platform";
+import { deliverExport, isWindowsDesktop, writeClipboard } from "../platform";
 import type { DiffMode, ExportFormat } from "../types";
 import { Toast, useToast } from "./useToast";
 import type { AmpSend, FailedSend } from "./useAmpSend";
@@ -24,6 +24,17 @@ interface ExportButtonProps {
 }
 
 type ExportKind = "json" | "prompt" | "remote-prompt";
+
+export function exportKind(
+  event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean },
+  windowsDesktop: boolean,
+): ExportKind {
+  return event.shiftKey
+    ? "remote-prompt"
+    : event.metaKey || (windowsDesktop && event.ctrlKey)
+      ? "prompt"
+      : "json";
+}
 
 const EXPORTS: Record<ExportKind, { format: ExportFormat; label: string }> = {
   json: { format: "json", label: "JSON" },
@@ -118,14 +129,9 @@ export function ExportButton({ target, openCount, amp }: ExportButtonProps) {
             ? "Exporting needs an active review"
             : openCount === 0
               ? "No open comments to export"
-              : "Copy open comments as JSON · ⌘-click to include the agent prompt · ⇧-click for a remote agent (replies come back via prologue import-replies)"
+              : `Copy open comments as JSON · ${isWindowsDesktop() ? "Ctrl" : "⌘"}-click to include the agent prompt · ⇧-click for a remote agent (replies come back via prologue import-replies)`
         }
-        // ⌘/⇧ only: on macOS Ctrl-click is a context-menu click.
-        onClick={(e) =>
-          void copy(
-            e.shiftKey ? "remote-prompt" : e.metaKey ? "prompt" : "json",
-          )
-        }
+        onClick={(e) => void copy(exportKind(e, isWindowsDesktop()))}
       >
         Export
       </button>

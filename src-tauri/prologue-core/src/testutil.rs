@@ -148,7 +148,10 @@ impl FixtureRepo {
     }
 
     pub fn delete_branch(&self, name: &str) {
-        let mut branch = self.repo.find_branch(name, git2::BranchType::Local).unwrap();
+        let mut branch = self
+            .repo
+            .find_branch(name, git2::BranchType::Local)
+            .unwrap();
         branch.delete().unwrap();
     }
 

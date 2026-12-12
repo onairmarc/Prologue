@@ -11,6 +11,11 @@ import { version as packageVersion } from "../package.json";
 
 export { isTauri };
 
+/** Windows desktop uses native window decorations and Ctrl shortcuts. */
+export function isWindowsDesktop(): boolean {
+  return isTauri() && /Windows/i.test(navigator.userAgent);
+}
+
 /** The app version; web mode reports the frontend build's. */
 export function appVersion(): Promise<string> {
   return isTauri() ? getVersion() : Promise.resolve(packageVersion);

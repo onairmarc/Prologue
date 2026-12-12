@@ -233,7 +233,13 @@ fn render_markdown(data: &ExportData) -> String {
     if !data.review_level.is_empty() {
         out.push_str("\n## Review comments\n");
         for entry in &data.review_level {
-            write!(out, "\n### {}\n\n{}\n", comment_heading(entry), entry.comment.body).unwrap();
+            write!(
+                out,
+                "\n### {}\n\n{}\n",
+                comment_heading(entry),
+                entry.comment.body
+            )
+            .unwrap();
             push_replies_markdown(&mut out, entry);
         }
     }
@@ -476,7 +482,10 @@ mod tests {
     }
 
     fn sha(fixture: &FixtureRepo, refname: &str) -> String {
-        diff::resolve_commit(&fixture.repo, refname).unwrap().id().to_string()
+        diff::resolve_commit(&fixture.repo, refname)
+            .unwrap()
+            .id()
+            .to_string()
     }
 
     fn repo_name(fixture: &FixtureRepo) -> String {
@@ -533,7 +542,13 @@ mod tests {
         review_id: i64,
         format: ExportFormat,
     ) -> Result<String, String> {
-        export_review_impl(conn, &spec(fixture, DiffMode::Committed), review_id, format, true)
+        export_review_impl(
+            conn,
+            &spec(fixture, DiffMode::Committed),
+            review_id,
+            format,
+            true,
+        )
     }
 
     fn reply_to(
@@ -566,17 +581,54 @@ mod tests {
     /// as most tests want them. Returns (review_id, line comment on
     /// code.txt, line comment on d.txt).
     fn seeded_review(conn: &Connection, fixture: &FixtureRepo) -> (i64, Comment, Comment) {
-        let review =
-            open_review_impl(conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
-        create(conn, fixture, review.id, CommentLevel::Review, None, None, None,
-            "Overall: tighten naming");
-        create(conn, fixture, review.id, CommentLevel::File, Some("code.txt"), None, None,
-            "split this file");
-        let on_code = create(conn, fixture, review.id, CommentLevel::Line, Some("code.txt"),
-            Some(CommentSide::New), Some((6, 7)), "rename these");
-        let on_deleted = create(conn, fixture, review.id, CommentLevel::Line, Some("d.txt"),
-            Some(CommentSide::Old), Some((1, 2)), "why delete this file?");
+        let review = open_review_impl(
+            conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
+        create(
+            conn,
+            fixture,
+            review.id,
+            CommentLevel::Review,
+            None,
+            None,
+            None,
+            "Overall: tighten naming",
+        );
+        create(
+            conn,
+            fixture,
+            review.id,
+            CommentLevel::File,
+            Some("code.txt"),
+            None,
+            None,
+            "split this file",
+        );
+        let on_code = create(
+            conn,
+            fixture,
+            review.id,
+            CommentLevel::Line,
+            Some("code.txt"),
+            Some(CommentSide::New),
+            Some((6, 7)),
+            "rename these",
+        );
+        let on_deleted = create(
+            conn,
+            fixture,
+            review.id,
+            CommentLevel::Line,
+            Some("d.txt"),
+            Some(CommentSide::Old),
+            Some((1, 2)),
+            "why delete this file?",
+        );
         (review.id, on_code, on_deleted)
     }
 
@@ -589,7 +641,13 @@ mod tests {
         // Replies on the review-level thread (C5) and the code.txt line
         // thread (C6, plus C7 written as a reply to C6 — same flat thread).
         reply_to(&conn, &fixture, review_id, 1, "and keep names short");
-        let c6 = reply_to(&conn, &fixture, review_id, on_code.id, "specifically beta 6a");
+        let c6 = reply_to(
+            &conn,
+            &fixture,
+            review_id,
+            on_code.id,
+            "specifically beta 6a",
+        );
         reply_to(&conn, &fixture, review_id, c6.id, "well, beta 6b too");
 
         let out = export(&conn, &fixture, review_id, ExportFormat::Markdown).unwrap();
@@ -673,8 +731,13 @@ why delete this file?
         let fixture = fixture();
         let (review_id, on_code, on_deleted) = seeded_review(&conn, &fixture);
         let on_review_reply = reply_to(&conn, &fixture, review_id, 1, "and keep names short");
-        let on_code_reply =
-            reply_to(&conn, &fixture, review_id, on_code.id, "specifically beta 6a");
+        let on_code_reply = reply_to(
+            &conn,
+            &fixture,
+            review_id,
+            on_code.id,
+            "specifically beta 6a",
+        );
 
         let out = export(&conn, &fixture, review_id, ExportFormat::Json).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -745,7 +808,13 @@ why delete this file?
         let fixture = fixture();
         let (review_id, on_code, on_deleted) = seeded_review(&conn, &fixture);
         // A reply written while the code.txt thread was still open.
-        reply_to(&conn, &fixture, review_id, on_code.id, "buried with its thread");
+        reply_to(
+            &conn,
+            &fixture,
+            review_id,
+            on_code.id,
+            "buried with its thread",
+        );
 
         update_comment_state_impl(&conn, on_code.id, CommentState::Resolved).unwrap();
         update_comment_state_impl(&conn, on_deleted.id, CommentState::Dismissed).unwrap();
@@ -753,9 +822,18 @@ why delete this file?
         let out = export(&conn, &fixture, review_id, ExportFormat::Markdown).unwrap();
         assert!(out.contains("### C1"), "{out}");
         assert!(out.contains("### C2"), "{out}");
-        assert!(!out.contains("C3"), "resolved comment must not export: {out}");
-        assert!(!out.contains("C4"), "dismissed comment must not export: {out}");
-        assert!(!out.contains("## d.txt"), "file group with no open comments: {out}");
+        assert!(
+            !out.contains("C3"),
+            "resolved comment must not export: {out}"
+        );
+        assert!(
+            !out.contains("C4"),
+            "dismissed comment must not export: {out}"
+        );
+        assert!(
+            !out.contains("## d.txt"),
+            "file group with no open comments: {out}"
+        );
         // Root state governs the whole thread: replies of closed roots stay out.
         assert!(!out.contains("buried with its thread"), "{out}");
         let json = export(&conn, &fixture, review_id, ExportFormat::Json).unwrap();
@@ -788,8 +866,13 @@ why delete this file?
             "still-anchored comment must not be marked: {out}"
         );
         // The header must carry the refreshed head SHA (the revert commit).
-        assert!(out.contains(&format!("- Head SHA: {}", sha(&fixture, "feature"))), "{out}");
-        assert!(!out.contains(&on_code.commit_sha) || on_code.commit_sha == sha(&fixture, "feature"));
+        assert!(
+            out.contains(&format!("- Head SHA: {}", sha(&fixture, "feature"))),
+            "{out}"
+        );
+        assert!(
+            !out.contains(&on_code.commit_sha) || on_code.commit_sha == sha(&fixture, "feature")
+        );
 
         let json = export(&conn, &fixture, review_id, ExportFormat::Json).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -807,15 +890,29 @@ why delete this file?
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         let err = export(&conn, &fixture, review.id, ExportFormat::Markdown).unwrap_err();
         assert!(err.contains("no open comments"), "{err}");
 
         // A review whose comments are all closed exports nothing either.
-        let c = create(&conn, &fixture, review.id, CommentLevel::Review, None, None, None, "hm");
+        let c = create(
+            &conn,
+            &fixture,
+            review.id,
+            CommentLevel::Review,
+            None,
+            None,
+            None,
+            "hm",
+        );
         update_comment_state_impl(&conn, c.id, CommentState::Resolved).unwrap();
         let err = export(&conn, &fixture, review.id, ExportFormat::Json).unwrap_err();
         assert!(err.contains("no open comments"), "{err}");
@@ -830,7 +927,10 @@ why delete this file?
 
         let markdown = export(&conn, &fixture, review_id, ExportFormat::Markdown).unwrap();
         let prompt_md = export(&conn, &fixture, review_id, ExportFormat::PromptMarkdown).unwrap();
-        assert!(prompt_md.starts_with("You are addressing code review comments"), "{prompt_md}");
+        assert!(
+            prompt_md.starts_with("You are addressing code review comments"),
+            "{prompt_md}"
+        );
         assert!(prompt_md.contains("locate the target by matching the anchor text"));
         assert!(prompt_md.contains("removed or replaced code"));
         assert!(prompt_md.contains("marked orphaned"));
@@ -839,11 +939,18 @@ why delete this file?
             "{prompt_md}"
         );
         assert!(prompt_md.contains("Reply to every top-level comment ID exactly once"));
-        assert!(prompt_md
-            .contains("- prologue reply C12 --body \"extracted the duplicated query into a helper\""));
+        assert!(prompt_md.contains(
+            "- prologue reply C12 --body \"extracted the duplicated query into a helper\""
+        ));
         assert!(prompt_md.contains("never yours"));
-        assert!(!prompt_md.contains("checklist"), "the checklist instruction must be gone");
-        assert!(prompt_md.ends_with(&markdown), "prompt must embed the markdown payload verbatim");
+        assert!(
+            !prompt_md.contains("checklist"),
+            "the checklist instruction must be gone"
+        );
+        assert!(
+            prompt_md.ends_with(&markdown),
+            "prompt must embed the markdown payload verbatim"
+        );
 
         let json = export(&conn, &fixture, review_id, ExportFormat::Json).unwrap();
         let prompt_json = export(&conn, &fixture, review_id, ExportFormat::PromptJson).unwrap();
@@ -852,7 +959,10 @@ why delete this file?
             prompt_json.contains("replies ([{id, comment, created_at}]"),
             "{prompt_json}"
         );
-        assert!(prompt_json.contains(&format!("```json\n{json}\n```")), "{prompt_json}");
+        assert!(
+            prompt_json.contains(&format!("```json\n{json}\n```")),
+            "{prompt_json}"
+        );
     }
 
     #[test]
@@ -863,22 +973,48 @@ why delete this file?
         let (review_id, ..) = seeded_review(&conn, &fixture);
 
         let markdown = export(&conn, &fixture, review_id, ExportFormat::Markdown).unwrap();
-        let remote =
-            export(&conn, &fixture, review_id, ExportFormat::RemotePromptMarkdown).unwrap();
-        assert!(remote.starts_with("You are addressing code review comments"), "{remote}");
+        let remote = export(
+            &conn,
+            &fixture,
+            review_id,
+            ExportFormat::RemotePromptMarkdown,
+        )
+        .unwrap();
+        assert!(
+            remote.starts_with("You are addressing code review comments"),
+            "{remote}"
+        );
         assert!(remote.contains("locate the target by matching the anchor text"));
-        assert!(remote.contains("do not run any `prologue` command"), "{remote}");
+        assert!(
+            remote.contains("do not run any `prologue` command"),
+            "{remote}"
+        );
         assert!(!remote.contains("prologue reply C12"), "{remote}");
         assert!(
             remote.contains("printf 'prologue import-replies --base64 %s\\n'"),
             "{remote}"
         );
-        assert!(remote.contains("base64 < /tmp/prologue-replies.json | tr -d '\\n'"), "{remote}");
-        assert!(remote.contains("ONLY that command's one line of output"), "{remote}");
-        assert!(remote.contains(&format!("{{\"review\": {review_id}, \"replies\": [")), "{remote}");
-        assert!(remote.contains(&format!("keep \"review\": {review_id}")), "{remote}");
+        assert!(
+            remote.contains("base64 < /tmp/prologue-replies.json | tr -d '\\n'"),
+            "{remote}"
+        );
+        assert!(
+            remote.contains("ONLY that command's one line of output"),
+            "{remote}"
+        );
+        assert!(
+            remote.contains(&format!("{{\"review\": {review_id}, \"replies\": [")),
+            "{remote}"
+        );
+        assert!(
+            remote.contains(&format!("keep \"review\": {review_id}")),
+            "{remote}"
+        );
         assert!(remote.contains("never yours"));
-        assert!(remote.ends_with(&markdown), "prompt must embed the markdown payload verbatim");
+        assert!(
+            remote.ends_with(&markdown),
+            "prompt must embed the markdown payload verbatim"
+        );
 
         // The example is fenced as json, so importing the prompt itself finds
         // no replies block — only the agent's answer can supply one.
@@ -889,7 +1025,10 @@ why delete this file?
         let remote_json =
             export(&conn, &fixture, review_id, ExportFormat::RemotePromptJson).unwrap();
         assert!(remote_json.contains("do not run any `prologue` command"));
-        assert!(remote_json.contains(&format!("```json\n{json}\n```")), "{remote_json}");
+        assert!(
+            remote_json.contains(&format!("```json\n{json}\n```")),
+            "{remote_json}"
+        );
     }
 
     #[test]
@@ -899,7 +1038,16 @@ why delete this file?
         let fixture = fixture();
         let review =
             open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::All).unwrap();
-        create(&conn, &fixture, review.id, CommentLevel::Review, None, None, None, "note");
+        create(
+            &conn,
+            &fixture,
+            review.id,
+            CommentLevel::Review,
+            None,
+            None,
+            None,
+            "note",
+        );
 
         let out = export_review_impl(
             &conn,
@@ -916,7 +1064,10 @@ why delete this file?
             ),
             "{out}"
         );
-        assert!(out.contains(&format!("- Head SHA: {}", sha(&fixture, "feature"))), "{out}");
+        assert!(
+            out.contains(&format!("- Head SHA: {}", sha(&fixture, "feature"))),
+            "{out}"
+        );
     }
 
     #[test]

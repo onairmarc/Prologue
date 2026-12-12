@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isWindowsDesktop } from "../platform";
 
 interface ShortcutRow {
   keys: string[];
@@ -83,7 +84,7 @@ export function ShortcutHelp({ onClose }: ShortcutHelpProps) {
             <div key={row.label} className="shortcut-row">
               <span className="shortcut-keys">
                 {row.keys.map((key) => (
-                  <kbd key={key}>{key}</kbd>
+                  <kbd key={key}>{isWindowsDesktop() ? key.replace("⇧⌘", "Ctrl+Shift+").replace("⌘", "Ctrl+") : key}</kbd>
                 ))}
               </span>
               <span className="shortcut-label">{row.label}</span>

@@ -9,7 +9,9 @@ pub struct Db(pub Mutex<Connection>);
 
 impl Db {
     pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
-        self.0.lock().map_err(|_| "Review database is unavailable".to_owned())
+        self.0
+            .lock()
+            .map_err(|_| "Review database is unavailable".to_owned())
     }
 }
 
@@ -22,20 +24,33 @@ pub const APP_IDENTIFIER: &str = "com.skylerkatz.prologue";
 /// The directory holding reviews.db: the app's data directory, which the
 /// CLI and the web server default to as well so all of them share one
 /// database. macOS: ~/Library/Application Support/<id> (the Tauri app's);
-/// elsewhere $XDG_DATA_HOME/<id>, default ~/.local/share/<id> (Tauri's
-/// convention on Linux, where the headless web server runs).
+/// Windows: the roaming application data folder/<id>. On Linux:
+/// $XDG_DATA_HOME/<id>, default ~/.local/share/<id>.
 pub fn default_data_dir() -> Result<std::path::PathBuf, String> {
-    use std::path::PathBuf;
-    let home = || std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set");
-    let base = if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-            Some(dir) => PathBuf::from(dir),
-            None => home()?.join(".local/share"),
-        }
-    };
-    Ok(base.join(APP_IDENTIFIER))
+    #[cfg(windows)]
+    {
+        dirs::data_dir()
+            .map(|dir| dir.join(APP_IDENTIFIER))
+            .ok_or_else(|| "Could not determine the Windows application data directory".to_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        use std::path::PathBuf;
+        let home = || {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .ok_or("HOME is not set")
+        };
+        let base = if cfg!(target_os = "macos") {
+            home()?.join("Library/Application Support")
+        } else {
+            match std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+                Some(dir) => PathBuf::from(dir),
+                None => home()?.join(".local/share"),
+            }
+        };
+        Ok(base.join(APP_IDENTIFIER))
+    }
 }
 
 /// Timestamp expression used for all created_at/updated_at columns:
@@ -214,8 +229,8 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 /// databases, or a schema newer than the binary — are refused untouched.
 pub fn open(path: &Path) -> Result<Connection, String> {
     check_compatible(path)?;
-    let conn = Connection::open(path)
-        .map_err(|e| format!("Failed to open review database: {e}"))?;
+    let conn =
+        Connection::open(path).map_err(|e| format!("Failed to open review database: {e}"))?;
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(|e| format!("Failed to enable WAL mode: {e}"))?;
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -256,7 +271,10 @@ pub fn ensure_no_schema_sql(conn: &Connection, path: &Path) -> Result<(), String
         )
         .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     if schema_sql > 0 {
-        return Err(format!("{} is not a Prologue reviews database", path.display()));
+        return Err(format!(
+            "{} is not a Prologue reviews database",
+            path.display()
+        ));
     }
     Ok(())
 }
@@ -278,7 +296,11 @@ fn check_compatible(path: &Path) -> Result<(), String> {
     let db_err = |e: rusqlite::Error| format!("Failed to read {}: {e}", path.display());
 
     let tables: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+            [],
+            |r| r.get(0),
+        )
         .map_err(db_err)?;
     let has_migrations: i64 = conn
         .query_row(
@@ -294,7 +316,10 @@ fn check_compatible(path: &Path) -> Result<(), String> {
         return if tables == 0 {
             Ok(())
         } else {
-            Err(format!("{} is not a Prologue reviews database", path.display()))
+            Err(format!(
+                "{} is not a Prologue reviews database",
+                path.display()
+            ))
         };
     }
 
@@ -311,7 +336,11 @@ fn check_compatible(path: &Path) -> Result<(), String> {
 
 /// The highest applied migration version, 0 on a fresh migrations table.
 fn stored_schema_version(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |r| r.get(0))
+    conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |r| r.get(0),
+    )
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {
@@ -335,8 +364,11 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             continue;
         }
         conn.execute_batch(sql).map_err(db_err)?;
-        conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [version])
-            .map_err(db_err)?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES (?1)",
+            [version],
+        )
+        .map_err(db_err)?;
     }
     tx.commit().map_err(db_err)?;
     Ok(())
@@ -353,7 +385,9 @@ mod tests {
 
         let conn = open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
         drop(conn);
@@ -403,7 +437,9 @@ mod tests {
         // The refused file was not touched: the recorded version is intact.
         let conn = Connection::open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, 999);
     }
@@ -414,7 +450,8 @@ mod tests {
         let path = dir.path().join("other.db");
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY);").unwrap();
+            conn.execute_batch("CREATE TABLE users (id INTEGER PRIMARY KEY);")
+                .unwrap();
         }
 
         let err = open(&path).unwrap_err();
@@ -465,11 +502,15 @@ mod tests {
         let conn = open(&dir.path().join("reviews.db")).unwrap();
         let insert = "INSERT INTO reviews (repo_path, branch, base_ref, mode, status)
                       VALUES (?1, ?2, 'main', 'committed', ?3)";
-        conn.execute(insert, ["/repo", "feature", "active"]).unwrap();
+        conn.execute(insert, ["/repo", "feature", "active"])
+            .unwrap();
         // A second active review for the same (repo, branch) is rejected...
-        assert!(conn.execute(insert, ["/repo", "feature", "active"]).is_err());
+        assert!(conn
+            .execute(insert, ["/repo", "feature", "active"])
+            .is_err());
         // ...but archived duplicates and other branches are fine.
-        conn.execute(insert, ["/repo", "feature", "archived"]).unwrap();
+        conn.execute(insert, ["/repo", "feature", "archived"])
+            .unwrap();
         conn.execute(insert, ["/repo", "other", "active"]).unwrap();
     }
 
@@ -509,7 +550,9 @@ mod tests {
 
         let conn = open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
 
@@ -540,7 +583,9 @@ mod tests {
 
         let conn = open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
 
@@ -573,7 +618,9 @@ mod tests {
 
         let conn = open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
 
@@ -609,7 +656,9 @@ mod tests {
 
         let conn = open(&path).unwrap();
         let version: i64 = conn
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(version, MIGRATIONS.len() as i64);
 
@@ -642,14 +691,19 @@ mod tests {
             [],
         )
         .unwrap();
-        let insert = "INSERT INTO guides (review_id, base_ref, head_ref, mode, fingerprint_json, model)
+        let insert =
+            "INSERT INTO guides (review_id, base_ref, head_ref, mode, fingerprint_json, model)
                       VALUES (1, ?1, ?2, ?3, '{}', 'sonnet')";
-        conn.execute(insert, ["main", "feature", "committed"]).unwrap();
+        conn.execute(insert, ["main", "feature", "committed"])
+            .unwrap();
         // A second guide at the same coordinates is rejected...
-        assert!(conn.execute(insert, ["main", "feature", "committed"]).is_err());
+        assert!(conn
+            .execute(insert, ["main", "feature", "committed"])
+            .is_err());
         // ...but other modes and refs are fine.
         conn.execute(insert, ["main", "feature", "all"]).unwrap();
-        conn.execute(insert, ["develop", "feature", "committed"]).unwrap();
+        conn.execute(insert, ["develop", "feature", "committed"])
+            .unwrap();
     }
 
     #[test]
@@ -674,7 +728,8 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("DELETE FROM reviews WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM reviews WHERE id = 1", [])
+            .unwrap();
         let guides: i64 = conn
             .query_row("SELECT COUNT(*) FROM guides", [], |r| r.get(0))
             .unwrap();
@@ -700,7 +755,8 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("DELETE FROM reviews WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM reviews WHERE id = 1", [])
+            .unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM reviewed_files", [], |r| r.get(0))
             .unwrap();
@@ -726,8 +782,11 @@ mod tests {
             .unwrap();
             for (i, sql) in MIGRATIONS[..6].iter().enumerate() {
                 conn.execute_batch(sql).unwrap();
-                conn.execute("INSERT INTO schema_migrations (version) VALUES (?1)", [i as i64 + 1])
-                    .unwrap();
+                conn.execute(
+                    "INSERT INTO schema_migrations (version) VALUES (?1)",
+                    [i as i64 + 1],
+                )
+                .unwrap();
             }
             conn.execute_batch(
                 "INSERT INTO reviews (repo_path, branch, base_ref, mode)
@@ -761,16 +820,23 @@ mod tests {
             ]
         );
         let reviewer: String = conn
-            .query_row("SELECT reviewer FROM reviewed_files WHERE file_path = 'src/a.rs'", [], |r| r.get(0))
+            .query_row(
+                "SELECT reviewer FROM reviewed_files WHERE file_path = 'src/a.rs'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(reviewer, "");
         let violations: i64 = conn
-            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(violations, 0);
 
         // The newest comment's id is not reused after it is deleted...
-        conn.execute("DELETE FROM comments WHERE id = 4", []).unwrap();
+        conn.execute("DELETE FROM comments WHERE id = 4", [])
+            .unwrap();
         conn.execute(
             "INSERT INTO comments (review_id, level, commit_sha, body) VALUES (1, 'review', 'abc', 'new')",
             [],
@@ -778,8 +844,11 @@ mod tests {
         .unwrap();
         assert_eq!(conn.last_insert_rowid(), 5);
         // ...and replies still follow their root out.
-        conn.execute("DELETE FROM comments WHERE id = 1", []).unwrap();
-        let left: i64 = conn.query_row("SELECT COUNT(*) FROM comments", [], |r| r.get(0)).unwrap();
+        conn.execute("DELETE FROM comments WHERE id = 1", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM comments", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(left, 1);
     }
 
@@ -805,7 +874,8 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("DELETE FROM comments WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM comments WHERE id = 1", [])
+            .unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM comments", [], |r| r.get(0))
             .unwrap();
@@ -828,7 +898,8 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("DELETE FROM reviews WHERE id = 1", []).unwrap();
+        conn.execute("DELETE FROM reviews WHERE id = 1", [])
+            .unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM comments", [], |r| r.get(0))
             .unwrap();

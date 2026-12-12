@@ -104,7 +104,8 @@ pub fn start_db_watching(
 /// emitting spuriously.
 pub fn data_version(db: &Db) -> Option<i64> {
     let conn = db.0.lock().ok()?;
-    conn.pragma_query_value(None, "data_version", |r| r.get(0)).ok()
+    conn.pragma_query_value(None, "data_version", |r| r.get(0))
+        .ok()
 }
 
 /// A watcher forwarding change events to `tx`, keeping only events with at
@@ -147,10 +148,19 @@ fn is_change(kind: &EventKind) -> bool {
 /// with no further events, then call `emit` once. Runs until the sender
 /// side disconnects (the watcher was dropped); a shutdown mid-burst does
 /// not emit — the repo is being closed or re-targeted.
-fn debounce_loop<T>(rx: &Receiver<T>, window: Duration, mut emit: impl FnMut()) {
+fn debounce_loop<T>(rx: &Receiver<T>, window: Duration, emit: impl FnMut()) {
+    debounce_loop_with(rx, window, emit, Receiver::recv_timeout);
+}
+
+fn debounce_loop_with<T>(
+    rx: &Receiver<T>,
+    window: Duration,
+    mut emit: impl FnMut(),
+    mut wait: impl FnMut(&Receiver<T>, Duration) -> Result<T, RecvTimeoutError>,
+) {
     while rx.recv().is_ok() {
         loop {
-            match rx.recv_timeout(window) {
+            match wait(rx, window) {
                 Ok(_) => continue,
                 Err(RecvTimeoutError::Timeout) => {
                     emit();
@@ -186,40 +196,77 @@ mod tests {
 
     #[test]
     fn a_burst_of_events_emits_once() {
-        let emits = run_debounce(|tx| {
-            for _ in 0..20 {
-                tx.send(()).unwrap();
-                thread::sleep(Duration::from_millis(1));
-            }
-            // Keep the sender alive past the quiet window; dropping it
-            // earlier is a shutdown, which deliberately skips the emit.
-            thread::sleep(WINDOW * 3);
+        let (tx, rx) = channel();
+        let (emitted, observed) = channel();
+        for _ in 0..20 {
+            tx.send(()).unwrap();
+        }
+        let handle = thread::spawn(move || {
+            debounce_loop(&rx, WINDOW, || emitted.send(()).unwrap());
         });
-        assert_eq!(emits, 1);
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+        assert!(observed.try_recv().is_err());
     }
 
     #[test]
     fn events_inside_the_window_keep_extending_the_wait() {
-        let emits = run_debounce(|tx| {
-            // Each gap is under WINDOW, so the whole spread coalesces.
-            for _ in 0..5 {
-                tx.send(()).unwrap();
-                thread::sleep(WINDOW / 2);
-            }
-            thread::sleep(WINDOW * 3);
+        let (tx, rx) = channel();
+        let (waiting, observed) = channel();
+        let (emitted, emissions) = channel();
+        let (release, released) = channel();
+        let handle = thread::spawn(move || {
+            let mut waits = 0;
+            debounce_loop_with(
+                &rx,
+                WINDOW,
+                || emitted.send(()).unwrap(),
+                |rx, window| {
+                    assert_eq!(window, WINDOW);
+                    waits += 1;
+                    waiting.send(waits).unwrap();
+                    if waits <= 4 {
+                        rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                    } else {
+                        released.recv().unwrap();
+                        rx.recv_timeout(window)
+                    }
+                },
+            );
         });
-        assert_eq!(emits, 1);
+        tx.send(()).unwrap();
+        for expected in 1..=5 {
+            assert_eq!(
+                observed.recv_timeout(Duration::from_secs(5)).unwrap(),
+                expected
+            );
+            assert!(emissions.try_recv().is_err());
+            if expected < 5 {
+                tx.send(()).unwrap();
+            }
+        }
+        release.send(()).unwrap();
+        emissions.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+        assert!(emissions.try_recv().is_err());
     }
 
     #[test]
     fn separated_bursts_emit_separately() {
-        let emits = run_debounce(|tx| {
-            tx.send(()).unwrap();
-            thread::sleep(WINDOW * 3);
-            tx.send(()).unwrap();
-            thread::sleep(WINDOW * 3);
+        let (tx, rx) = channel();
+        let (emitted, observed) = channel();
+        let handle = thread::spawn(move || {
+            debounce_loop(&rx, WINDOW, || emitted.send(()).unwrap());
         });
-        assert_eq!(emits, 2);
+        tx.send(()).unwrap();
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        tx.send(()).unwrap();
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        handle.join().unwrap();
+        assert!(observed.try_recv().is_err());
     }
 
     #[test]
@@ -237,7 +284,8 @@ mod tests {
         let path = dir.path().join("reviews.db");
         let ours = prologue_core::db::open(&path).unwrap();
         let version = |conn: &prologue_core::rusqlite::Connection| -> i64 {
-            conn.pragma_query_value(None, "data_version", |r| r.get(0)).unwrap()
+            conn.pragma_query_value(None, "data_version", |r| r.get(0))
+                .unwrap()
         };
 
         let before = version(&ours);
@@ -247,7 +295,11 @@ mod tests {
             [],
         )
         .unwrap();
-        assert_eq!(version(&ours), before, "own write must not move data_version");
+        assert_eq!(
+            version(&ours),
+            before,
+            "own write must not move data_version"
+        );
 
         let theirs = prologue_core::db::open(&path).unwrap();
         theirs
@@ -257,7 +309,11 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert_ne!(version(&ours), before, "external write must move data_version");
+        assert_ne!(
+            version(&ours),
+            before,
+            "external write must move data_version"
+        );
     }
 
     #[test]
@@ -271,8 +327,10 @@ mod tests {
 
     /// A repo with ignore rules, plus the filter `start_watching` builds
     /// for it — the exact wiring the repo watch runs events through.
-    fn ignore_fixture() -> (prologue_core::testutil::FixtureRepo, prologue_core::repo::RepoEventFilter)
-    {
+    fn ignore_fixture() -> (
+        prologue_core::testutil::FixtureRepo,
+        prologue_core::repo::RepoEventFilter,
+    ) {
         let fixture = prologue_core::testutil::FixtureRepo::new();
         fixture.commit_file(".gitignore", "node_modules/\ntarget/\n", "ignore rules");
         fixture.commit_file("src/main.rs", "fn main() {}\n", "code");

@@ -20,7 +20,10 @@ impl ReviewRef {
         // Split at the LAST '@' so paths containing '@' still parse.
         match arg.rsplit_once('@') {
             Some((repo, branch)) if !repo.is_empty() && !branch.is_empty() => {
-                Ok(ReviewRef::RepoBranch { repo: repo.to_owned(), branch: branch.to_owned() })
+                Ok(ReviewRef::RepoBranch {
+                    repo: repo.to_owned(),
+                    branch: branch.to_owned(),
+                })
             }
             _ => Err(format!(
                 "Cannot parse review '{arg}' — expected a numeric id or repo@branch"
@@ -39,9 +42,9 @@ pub fn repo_and_branch(start: &Path) -> Result<(PathBuf, String), String> {
         .workdir()
         .ok_or("This is a bare repository — no working tree to review")?
         .to_path_buf();
-    let head = repo.head().map_err(|_| {
-        "The repository has no commits yet — nothing to review".to_owned()
-    })?;
+    let head = repo
+        .head()
+        .map_err(|_| "The repository has no commits yet — nothing to review".to_owned())?;
     if !head.is_branch() {
         return Ok((workdir, "HEAD".to_owned()));
     }
@@ -72,7 +75,10 @@ fn paths_match(stored: &str, query: &Path) -> bool {
 /// branch. Bare repositories and paths outside any
 /// repository yield None.
 pub fn containing_workdir(start: &Path) -> Option<PathBuf> {
-    git2::Repository::discover(start).ok()?.workdir().map(Path::to_path_buf)
+    git2::Repository::discover(start)
+        .ok()?
+        .workdir()
+        .map(Path::to_path_buf)
 }
 
 /// Whether a review belongs in a `reviews` listing: an explicit `--repo`
@@ -90,10 +96,12 @@ pub fn review_in_scope(review: &Review, repo: Option<&str>, cwd_repo: Option<&Pa
 /// `/`) matches the stored path, a bare name matches the stored path's
 /// final component.
 pub fn repo_matches(review: &Review, query: &str) -> bool {
-    if query.contains('/') {
+    if query.contains('/') || (cfg!(windows) && query.contains('\\')) {
         paths_match(&review.repo_path, Path::new(query))
     } else {
-        Path::new(&review.repo_path).file_name().is_some_and(|n| n.to_string_lossy() == query)
+        Path::new(&review.repo_path)
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy() == query)
     }
 }
 
@@ -135,8 +143,11 @@ pub fn resolve_review(conn: &Connection, arg: Option<&str>, cwd: &Path) -> Resul
 /// Exactly one match or a useful error. Active reviews shadow archived ones
 /// with the same name (only one active per repo+branch can exist).
 fn pick_one(mut matches: Vec<Review>, wanted: &str) -> Result<Review, String> {
-    let active: Vec<Review> =
-        matches.iter().filter(|r| r.status == ReviewStatus::Active).cloned().collect();
+    let active: Vec<Review> = matches
+        .iter()
+        .filter(|r| r.status == ReviewStatus::Active)
+        .cloned()
+        .collect();
     if active.len() == 1 {
         return Ok(active.into_iter().next().unwrap());
     }
@@ -144,7 +155,9 @@ fn pick_one(mut matches: Vec<Review>, wanted: &str) -> Result<Review, String> {
         matches = active;
     }
     match matches.len() {
-        0 => Err(format!("No review matches {wanted} (see `prologue reviews --all --archived`)")),
+        0 => Err(format!(
+            "No review matches {wanted} (see `prologue reviews --all --archived`)"
+        )),
         1 => Ok(matches.into_iter().next().unwrap()),
         _ => {
             let ids: Vec<String> = matches
@@ -196,7 +209,10 @@ mod tests {
 
         let nested = fixture.dir.path().join("src/deep");
         let (workdir, branch) = repo_and_branch(&nested).unwrap();
-        assert_eq!(workdir.canonicalize().unwrap(), fixture.dir.path().canonicalize().unwrap());
+        assert_eq!(
+            workdir.canonicalize().unwrap(),
+            fixture.dir.path().canonicalize().unwrap()
+        );
         assert_eq!(branch, "main");
 
         let outside = tempfile::tempdir().unwrap();
@@ -219,23 +235,36 @@ mod tests {
         let fixture = FixtureRepo::new();
         fixture.commit_file("a.txt", "one\n", "initial");
         let repo_path = fixture.dir.path().to_string_lossy().into_owned();
-        let review =
-            open_review_impl(&conn, &repo_path, "main", "origin/main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &repo_path,
+            "main",
+            "origin/main",
+            DiffMode::Committed,
+        )
+        .unwrap();
 
         let cwd = Path::new("/");
         assert_eq!(
-            resolve_review(&conn, Some(&review.id.to_string()), cwd).unwrap().id,
+            resolve_review(&conn, Some(&review.id.to_string()), cwd)
+                .unwrap()
+                .id,
             review.id
         );
         assert!(resolve_review(&conn, Some("999"), cwd).is_err());
 
         // By full path and by repository name (temp dir's final component).
         let by_path = format!("{repo_path}@main");
-        assert_eq!(resolve_review(&conn, Some(&by_path), cwd).unwrap().id, review.id);
+        assert_eq!(
+            resolve_review(&conn, Some(&by_path), cwd).unwrap().id,
+            review.id
+        );
         let name = fixture.dir.path().file_name().unwrap().to_string_lossy();
         let by_name = format!("{name}@main");
-        assert_eq!(resolve_review(&conn, Some(&by_name), cwd).unwrap().id, review.id);
+        assert_eq!(
+            resolve_review(&conn, Some(&by_name), cwd).unwrap().id,
+            review.id
+        );
 
         let err = resolve_review(&conn, Some("no-such-repo@main"), cwd).unwrap_err();
         assert!(err.contains("`prologue reviews --all --archived`"), "{err}");
@@ -258,7 +287,10 @@ mod tests {
         // Nested directories resolve to the repository root.
         let nested = fixture.dir.path().join("src/deep");
         let workdir = containing_workdir(&nested).unwrap();
-        assert_eq!(workdir.canonicalize().unwrap(), fixture.dir.path().canonicalize().unwrap());
+        assert_eq!(
+            workdir.canonicalize().unwrap(),
+            fixture.dir.path().canonicalize().unwrap()
+        );
 
         // Outside any repository: no scope, not an error.
         let outside = tempfile::tempdir().unwrap();
@@ -300,14 +332,32 @@ mod tests {
         .unwrap();
 
         // An explicit --repo query wins even when the cwd is another repo.
-        let name_a = fixture_a.dir.path().file_name().unwrap().to_string_lossy().into_owned();
-        assert!(review_in_scope(&review_a, Some(&name_a), Some(fixture_b.dir.path())));
-        assert!(!review_in_scope(&review_b, Some(&name_a), Some(fixture_b.dir.path())));
+        let name_a = fixture_a
+            .dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(review_in_scope(
+            &review_a,
+            Some(&name_a),
+            Some(fixture_b.dir.path())
+        ));
+        assert!(!review_in_scope(
+            &review_b,
+            Some(&name_a),
+            Some(fixture_b.dir.path())
+        ));
 
         // The cwd's repo scopes when no --repo is given, including through
         // canonicalization (e.g. /tmp vs /private/tmp).
         assert!(review_in_scope(&review_a, None, Some(fixture_a.dir.path())));
-        assert!(!review_in_scope(&review_b, None, Some(fixture_a.dir.path())));
+        assert!(!review_in_scope(
+            &review_b,
+            None,
+            Some(fixture_a.dir.path())
+        ));
         let canonical = fixture_a.dir.path().canonicalize().unwrap();
         assert!(review_in_scope(&review_a, None, Some(&canonical)));
 
@@ -347,7 +397,10 @@ mod tests {
         // Trailing slash and canonical form (e.g. /tmp vs /private/tmp on
         // macOS) both match.
         assert!(paths_match(&stored, &fixture.dir.path().join("")));
-        assert!(paths_match(&stored, &fixture.dir.path().canonicalize().unwrap()));
+        assert!(paths_match(
+            &stored,
+            &fixture.dir.path().canonicalize().unwrap()
+        ));
         assert!(!paths_match(&stored, Path::new("/somewhere/else")));
     }
 }

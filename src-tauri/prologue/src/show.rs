@@ -33,7 +33,11 @@ pub fn show_data(conn: &Connection, review: Review) -> Result<ShowData, String> 
                 (false, review::stored_threads(conn, review.id)?)
             }
         };
-    Ok(ShowData { review, anchors_current, threads })
+    Ok(ShowData {
+        review,
+        anchors_current,
+        threads,
+    })
 }
 
 /// `code.txt:6-7 (new side; orphaned)` — where a thread lives, or
@@ -123,7 +127,14 @@ pub fn render_text(data: &ShowData) -> String {
 
     for thread in &data.threads {
         let root = &thread.root;
-        writeln!(out, "\nC{} [{}] {}", root.id, root.state.as_str(), location(thread)).unwrap();
+        writeln!(
+            out,
+            "\nC{} [{}] {}",
+            root.id,
+            root.state.as_str(),
+            location(thread)
+        )
+        .unwrap();
         if let Some(anchor) = &root.code_anchor {
             for line in &anchor.lines {
                 writeln!(out, "  > {line}").unwrap();
@@ -230,8 +241,8 @@ mod tests {
             head: "feature".into(),
             mode: DiffMode::Committed,
         };
-        let root = create_comment_impl(&conn, &spec, comment(review.id, None, "needs work"))
-            .unwrap();
+        let root =
+            create_comment_impl(&conn, &spec, comment(review.id, None, "needs work")).unwrap();
         create_comment_impl(&conn, &spec, comment(review.id, Some(root.id), "agreed")).unwrap();
 
         // Shift the commented lines down by two.
@@ -247,13 +258,19 @@ mod tests {
         assert_eq!(thread.root.id, root.id);
         assert_eq!(thread.orphaned, Some(false));
         // Current (shifted) coordinates, not the stored ones...
-        assert_eq!((thread.root.start_line, thread.root.end_line), (Some(8), Some(9)));
+        assert_eq!(
+            (thread.root.start_line, thread.root.end_line),
+            (Some(8), Some(9))
+        );
         assert_eq!(thread.replies.len(), 1);
         assert_eq!(thread.replies[0].body, "agreed");
 
         // ...and nothing was written back.
         let stored = review::list_comments_impl(&conn, review.id).unwrap();
-        assert_eq!((stored[0].start_line, stored[0].end_line), (Some(6), Some(7)));
+        assert_eq!(
+            (stored[0].start_line, stored[0].end_line),
+            (Some(6), Some(7))
+        );
 
         let text = render_text(&data);
         assert!(text.contains("code.txt:8-9"), "{text}");
@@ -270,7 +287,10 @@ mod tests {
     #[test]
     fn sanitize_maps_terminal_controls_to_caret_notation() {
         assert_eq!(sanitize("plain text"), "plain text");
-        assert_eq!(sanitize("keep\nnewlines\tand tabs"), "keep\nnewlines\tand tabs");
+        assert_eq!(
+            sanitize("keep\nnewlines\tand tabs"),
+            "keep\nnewlines\tand tabs"
+        );
         assert_eq!(sanitize("\u{1b}[8mhidden\u{1b}[0m"), "^[[8mhidden^[[0m");
         assert_eq!(sanitize("cr\rlf"), "cr^Mlf");
         assert_eq!(sanitize("nul\u{0}del\u{7f}"), "nul^@del^?");

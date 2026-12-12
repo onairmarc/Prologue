@@ -17,9 +17,7 @@ use axum::response::{IntoResponse, Response};
 use prologue_core::diff::{self, DiffMode, DiffSpec, DiffSummary, FileDiff};
 use prologue_core::guide::{self, Guide};
 use prologue_core::repo::open_git_repo;
-use prologue_core::review::{
-    self, Comment, ReanchorResult, Review, ReviewStatus, ReviewedFile,
-};
+use prologue_core::review::{self, Comment, ReanchorResult, Review, ReviewStatus, ReviewedFile};
 use prologue_runtime::guide_engine::{self, GuideCliStatus};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -77,7 +75,10 @@ pub fn load_review(
         mode,
     };
     let view_base = since.unwrap_or(base);
-    let view_spec = DiffSpec { base: view_base.to_owned(), ..spec.clone() };
+    let view_spec = DiffSpec {
+        base: view_base.to_owned(),
+        ..spec.clone()
+    };
     let repo = open_git_repo(repo_path)?;
     let view = diff::RepoDiff::compute(&repo, &view_spec, ignore_whitespace)?;
     let mut summary = view.summary()?;
@@ -110,7 +111,10 @@ pub fn load_review(
     let conn = state.db.lock()?;
     review::archive_stale_reviews_impl(&conn, &repo, repo_path)?;
     let opened = review::open_review_checked_impl(&conn, &repo, repo_path, branch, base, mode)?;
-    let active = opened.review.as_ref().filter(|r| r.status == ReviewStatus::Active);
+    let active = opened
+        .review
+        .as_ref()
+        .filter(|r| r.status == ReviewStatus::Active);
     let (anchors, comments, reviewed_files, guide) = match active {
         Some(r) => {
             let (anchors, comments) = review::reanchor_comments_in(&conn, full, r.id)?;
@@ -207,8 +211,17 @@ pub fn boot_state(state: &AppState, user: Option<&AmpUser>, headers: &HeaderMap)
             Some(true) => DiffMode::All,
             _ => DiffMode::Committed,
         });
-        let data =
-            load_review(state, repo_path, branch, base, None, mode, ignore_whitespace, user).ok()?;
+        let data = load_review(
+            state,
+            repo_path,
+            branch,
+            base,
+            None,
+            mode,
+            ignore_whitespace,
+            user,
+        )
+        .ok()?;
         Some(json!({
             "repoPath": repo_path, "branch": branch, "base": base, "mode": mode,
             "ignoreWhitespace": ignore_whitespace, "data": data,
@@ -243,7 +256,11 @@ fn preload_links(dist: &std::path::Path) -> String {
     };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| PRELOADS.iter().any(|(p, s)| n.starts_with(p) && n.ends_with(s)))
+        .filter(|n| {
+            PRELOADS
+                .iter()
+                .any(|(p, s)| n.starts_with(p) && n.ends_with(s))
+        })
         .collect();
     names.sort();
     names
@@ -271,7 +288,11 @@ pub(crate) fn script_json(value: &Value) -> String {
 /// preload hints added. Never cached: it carries live review state.
 pub async fn index(State(state): State<Arc<AppState>>, uri: Uri, headers: HeaderMap) -> Response {
     // A missing file (favicon.ico, a stale asset) is not a page.
-    if uri.path().rsplit('/').next().is_some_and(|last| last.contains('.'))
+    if uri
+        .path()
+        .rsplit('/')
+        .next()
+        .is_some_and(|last| last.contains('.'))
         && uri.path() != "/index.html"
     {
         return StatusCode::NOT_FOUND.into_response();

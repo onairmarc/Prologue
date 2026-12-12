@@ -186,10 +186,36 @@ fn candidate_dirs() -> Vec<PathBuf> {
             home.join("bin"),
         ]);
     }
+    #[cfg(windows)]
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".amp").join("bin"));
+    }
+    #[cfg(windows)]
+    if let Some(home) = std::env::var_os("AMP_HOME").filter(|home| !home.is_empty()) {
+        dirs.push(PathBuf::from(home).join("bin"));
+    }
     dirs
 }
 
 fn find_in(dirs: &[PathBuf], binary: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    return dirs.iter().find_map(|dir| {
+        let exe = dir.join(format!("{binary}.exe"));
+        if exe.is_file() {
+            return Some(exe);
+        }
+        // npm's current Claude package exposes bin/claude.exe through a
+        // command shim. Run that native target directly, never through cmd.
+        if binary == "claude" && dir.join("claude.cmd").is_file() {
+            let target = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+            if target.is_file() {
+                return Some(target);
+            }
+        }
+        None
+    });
+    #[cfg(not(windows))]
     dirs.iter()
         .map(|dir| dir.join(binary))
         .find(|p| p.is_file())
@@ -198,6 +224,7 @@ fn find_in(dirs: &[PathBuf], binary: &str) -> Option<PathBuf> {
 /// The first shell that exists: zsh (the macOS default, where the user's
 /// PATH setup lives), else the user's `$SHELL`, else bash or sh — a Debian
 /// orb has no /bin/zsh.
+#[cfg(any(unix, test))]
 fn pick_login_shell(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     candidates.into_iter().find(|shell| shell.is_file())
 }
@@ -205,22 +232,30 @@ fn pick_login_shell(candidates: impl IntoIterator<Item = PathBuf>) -> Option<Pat
 /// Last resort: ask a login shell, which sources the user's dotfiles and
 /// so sees whatever PATH a terminal would (nvm, Herd, custom dirs).
 fn login_shell_lookup(binary: &str) -> Option<PathBuf> {
-    let shell = pick_login_shell(
-        std::iter::once(PathBuf::from("/bin/zsh"))
-            .chain(std::env::var_os("SHELL").map(PathBuf::from))
-            .chain([PathBuf::from("/bin/bash"), PathBuf::from("/bin/sh")]),
-    )?;
-    let output = Command::new(shell)
-        .args(["-lc", &format!("command -v {binary}")])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    #[cfg(windows)]
+    {
+        let _ = binary;
+        None
     }
-    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    path.is_file().then_some(path)
+    #[cfg(not(windows))]
+    {
+        let shell = pick_login_shell(
+            std::iter::once(PathBuf::from("/bin/zsh"))
+                .chain(std::env::var_os("SHELL").map(PathBuf::from))
+                .chain([PathBuf::from("/bin/bash"), PathBuf::from("/bin/sh")]),
+        )?;
+        let output = Command::new(shell)
+            .args(["-lc", &format!("command -v {binary}")])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        path.is_file().then_some(path)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -896,46 +931,50 @@ fn ensure_review_active(conn: &Connection, review_id: i64) -> Result<(), String>
     }
 }
 
+enum EngineSelection {
+    Automatic,
+    #[cfg(test)]
+    Cli(EngineKind, PathBuf),
+}
+
 /// The whole generation pipeline, on a blocking thread. The database mutex
 /// is held only for the pre-flight archived check and the final save —
 /// never while the model runs, so the rest of the app stays responsive.
 fn generate_blocking(
     db: &Db,
     job: &GuideJob,
-    repo_path: String,
-    base: String,
-    head: String,
-    mode: DiffMode,
+    spec: DiffSpec,
     review_id: i64,
+    selection: EngineSelection,
+    timeout: Duration,
 ) -> Result<Guide, String> {
     {
         let conn = db.lock()?;
         ensure_review_active(&conn, review_id)?;
     }
-    let engine: Box<dyn GuideEngine + '_> = match plugin_guide_dir() {
-        Some(dir) => Box::new(PluginGuideEngine {
-            dir,
+    let engine: Box<dyn GuideEngine + '_> = match selection {
+        EngineSelection::Automatic => match plugin_guide_dir() {
+            Some(dir) => Box::new(PluginGuideEngine { dir, job, timeout }),
+            None => {
+                let (kind, path) = resolve_engine().ok_or_else(|| MISSING_CLI_ERROR.to_owned())?;
+                Box::new(CliGuideEngine {
+                    kind,
+                    path,
+                    job,
+                    timeout,
+                })
+            }
+        },
+        #[cfg(test)]
+        EngineSelection::Cli(kind, path) => Box::new(CliGuideEngine {
+            kind,
+            path,
             job,
-            timeout: GUIDE_TIMEOUT,
+            timeout,
         }),
-        None => {
-            let (kind, path) = resolve_engine().ok_or_else(|| MISSING_CLI_ERROR.to_owned())?;
-            Box::new(CliGuideEngine {
-                kind,
-                path,
-                job,
-                timeout: GUIDE_TIMEOUT,
-            })
-        }
     };
 
-    let repo = open_git_repo(&repo_path)?;
-    let spec = DiffSpec {
-        repo_path,
-        base,
-        head,
-        mode,
-    };
+    let repo = open_git_repo(&spec.repo_path)?;
     let repo_diff = RepoDiff::compute(&repo, &spec, false)?;
     let summary = repo_diff.summary()?;
     if summary.files.is_empty() {
@@ -965,7 +1004,7 @@ fn generate_blocking(
             review_id,
             base_ref: summary.base_ref.clone(),
             head_ref: summary.head_ref.clone(),
-            mode,
+            mode: spec.mode,
             fingerprints,
             model: response.model,
             cost_usd: response.cost_usd,
@@ -987,6 +1026,29 @@ pub fn generate_guide(
     mode: DiffMode,
     review_id: i64,
 ) -> Result<Guide, String> {
+    generate_with(
+        db,
+        runtime,
+        DiffSpec {
+            repo_path,
+            base,
+            head,
+            mode,
+        },
+        review_id,
+        EngineSelection::Automatic,
+        GUIDE_TIMEOUT,
+    )
+}
+
+fn generate_with(
+    db: &Db,
+    runtime: &GuideRuntime,
+    spec: DiffSpec,
+    review_id: i64,
+    selection: EngineSelection,
+    timeout: Duration,
+) -> Result<Guide, String> {
     /// Frees the slot even if the pipeline panics, so one bad run cannot
     /// leave every later generation refused as busy.
     struct Finish<'a>(&'a GuideRuntime);
@@ -997,7 +1059,7 @@ pub fn generate_guide(
     }
     let job = runtime.begin()?;
     let _finish = Finish(runtime);
-    generate_blocking(db, &job, repo_path, base, head, mode, review_id)
+    generate_blocking(db, &job, spec, review_id, selection, timeout)
 }
 
 /// Kill the in-flight guide generation, if any; returns whether there was
@@ -1047,6 +1109,7 @@ pub fn guide_cli_status() -> GuideCliStatus {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn request() -> GuideRequest {
@@ -1056,12 +1119,48 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    fn native_stub(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        let parent = exe.parent().unwrap();
+        let dirs: Vec<PathBuf> = if parent.ends_with("out") {
+            std::fs::read_dir(parent.parent().unwrap().parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join("out"))
+                .filter(|path| path.is_dir())
+                .collect()
+        } else {
+            vec![parent.to_owned()]
+        };
+        let fixture = dirs
+            .into_iter()
+            .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                (name.starts_with("guide_test_fixture-") || name.starts_with("guide-test-fixture-"))
+                    && name.ends_with(".exe")
+            })
+            .expect("Cargo built the guide test fixture");
+        let path = dir.join(format!("{name}.exe"));
+        std::fs::copy(fixture, &path).unwrap();
+        std::fs::write(dir.join("fixture-body"), body).unwrap();
+        path
+    }
+
     /// A fake `claude` executable running `body` as a shell script.
+    #[cfg(unix)]
     fn stub_claude(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("claude");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    #[cfg(windows)]
+    fn stub_claude(dir: &Path, body: &str) -> PathBuf {
+        native_stub(dir, "claude", body)
     }
 
     const SUCCESS_ENVELOPE: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"done","structured_output":{"sections":[{"title":"Core","summary":"s","files":["a.rs"]}]},"total_cost_usd":0.0123,"modelUsage":{"claude-sonnet-5":{"inputTokens":2}}}"#;
@@ -1125,7 +1224,16 @@ mod tests {
     #[test]
     fn exit_errors_classify_auth_vs_generic() {
         let auth = "Invalid API key · Please run /login";
-        let status = std::process::Command::new("false").status().unwrap();
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1 << 8)
+        };
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1)
+        };
         assert_eq!(
             exit_error(EngineKind::ClaudeCode, status, auth),
             EngineKind::ClaudeCode.auth_error()
@@ -1152,11 +1260,103 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let hit = dir.path().join("bin");
         std::fs::create_dir_all(&hit).unwrap();
-        std::fs::write(hit.join("claude"), "").unwrap();
+        let name = if cfg!(windows) {
+            "claude.exe"
+        } else {
+            "claude"
+        };
+        std::fs::write(hit.join(name), "").unwrap();
         let dirs = vec![dir.path().join("missing"), hit.clone()];
-        assert_eq!(find_in(&dirs, "claude"), Some(hit.join("claude")));
+        assert_eq!(find_in(&dirs, "claude"), Some(hit.join(name)));
         assert_eq!(find_in(&dirs[..1], "claude"), None);
         assert_eq!(find_in(&dirs, "amp"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn find_windows_executables_in_paths_with_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("directory with spaces");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("amp.exe"), "").unwrap();
+        assert_eq!(
+            find_in(std::slice::from_ref(&bin), "amp"),
+            Some(bin.join("amp.exe"))
+        );
+        assert_eq!(find_in(&[bin], "claude"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_claude_shim_resolves_to_its_native_target_without_running_the_shim() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("npm prefix with spaces");
+        let target_dir = bin.join("node_modules/@anthropic-ai/claude-code/bin");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let marker = bin.join("shim-ran");
+        std::fs::write(
+            bin.join("claude.cmd"),
+            format!("echo bad > \"{}\"", marker.display()),
+        )
+        .unwrap();
+        assert_eq!(find_in(std::slice::from_ref(&bin), "claude"), None);
+        let target = stub_claude(
+            &target_dir,
+            &format!("printf '%s\\n' \"$@\"\necho '{SUCCESS_ENVELOPE}'"),
+        );
+        let resolved = find_in(std::slice::from_ref(&bin), "claude").unwrap();
+        assert_eq!(resolved, target);
+        let request = GuideRequest {
+            prompt: format!(
+                "\" & echo bad > \"{}\" & rem 日本語 %PATH%",
+                marker.display()
+            ),
+            schema: guide::OUTPUT_SCHEMA,
+        };
+        run_claude(&resolved, &request, &GuideJob::default(), GUIDE_TIMEOUT).unwrap();
+        let args = std::fs::read_to_string(target_dir.join("args.txt")).unwrap();
+        assert_eq!(args.lines().nth(1), Some(request.prompt.as_str()));
+        assert!(!marker.exists());
+        std::fs::remove_file(target).unwrap();
+        assert_eq!(find_in(&[bin], "claude"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn claude_receives_shell_metacharacters_as_literal_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("directory with spaces");
+        std::fs::create_dir(&bin).unwrap();
+        let stub = stub_claude(
+            &bin,
+            &format!("printf '%s\\n' \"$@\"\necho '{SUCCESS_ENVELOPE}'"),
+        );
+        let prompt = "quotes \" & | %PATH% ^ 日本語";
+        let request = GuideRequest {
+            prompt: prompt.to_owned(),
+            schema: guide::OUTPUT_SCHEMA,
+        };
+        run_claude(&stub, &request, &GuideJob::default(), GUIDE_TIMEOUT).unwrap();
+        let args = std::fs::read_to_string(bin.join("args.txt")).unwrap();
+        assert_eq!(args.lines().nth(1), Some(prompt));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_and_stale_native_launches_leave_the_job_ready_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("claude.exe");
+        std::fs::write(&exe, "not an executable").unwrap();
+        let job = GuideJob::default();
+        let err = run_claude(&exe, &request(), &job, GUIDE_TIMEOUT).unwrap_err();
+        assert!(err.starts_with("Could not start"), "{err}");
+        assert!(job.child_slot().is_none());
+        std::fs::remove_file(&exe).unwrap();
+        let err = run_claude(&exe, &request(), &job, GUIDE_TIMEOUT).unwrap_err();
+        assert_eq!(err, EngineKind::ClaudeCode.missing_error());
+        assert!(job.child_slot().is_none());
+        let stub = stub_claude(dir.path(), &format!("echo '{SUCCESS_ENVELOPE}'"));
+        assert!(run_claude(&stub, &request(), &job, GUIDE_TIMEOUT).is_ok());
     }
 
     #[test]
@@ -1164,10 +1364,11 @@ mod tests {
         let dirs = candidate_dirs();
         assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
         assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
-        let home = PathBuf::from(std::env::var("HOME").unwrap());
-        assert!(dirs.contains(&home.join(".claude/local")));
-        assert!(dirs.contains(&home.join(".local/bin")));
-        assert!(dirs.contains(&home.join(".amp/bin")));
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            assert!(dirs.contains(&home.join(".claude/local")));
+            assert!(dirs.contains(&home.join(".local/bin")));
+            assert!(dirs.contains(&home.join(".amp/bin")));
+        }
     }
 
     #[test]
@@ -1417,6 +1618,7 @@ mod tests {
 
     /// A fake `amp`: records its args and stdin per call (`args.N`,
     /// `stdin.N`), then runs `body` with `$n` set to the call number.
+    #[cfg(unix)]
     fn stub_amp(dir: &Path, body: &str) -> PathBuf {
         let path = dir.join("amp");
         let d = dir.display();
@@ -1428,8 +1630,14 @@ mod tests {
             ),
         )
         .unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    #[cfg(windows)]
+    fn stub_amp(dir: &Path, body: &str) -> PathBuf {
+        native_stub(dir, "amp", body)
     }
 
     fn write_stream(dir: &Path, name: &str, reply: &str) {
@@ -1682,6 +1890,107 @@ mod tests {
         assert_eq!(runtime.begin().unwrap_err(), BUSY_ERROR);
         runtime.finish();
         assert!(runtime.begin().is_ok());
+    }
+
+    #[test]
+    fn generation_failures_preserve_the_guide_release_the_slot_and_allow_retry() {
+        use prologue_core::testutil::{open_test_db, FixtureRepo};
+
+        let fixture = FixtureRepo::standard_review_fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open_test_db(&dir);
+        conn.execute(
+            "INSERT INTO reviews (repo_path, branch, base_ref, mode)
+             VALUES (?1, 'feature', 'main', 'committed')",
+            [&fixture.path()],
+        )
+        .unwrap();
+        let review_id = conn.last_insert_rowid();
+        let db = Db(Mutex::new(conn));
+        let runtime = GuideRuntime::default();
+        let spec = DiffSpec {
+            repo_path: fixture.path(),
+            base: "main".to_owned(),
+            head: "feature".to_owned(),
+            mode: DiffMode::Committed,
+        };
+
+        let success_dir = tempfile::tempdir().unwrap();
+        let success = stub_claude(success_dir.path(), &format!("echo '{SUCCESS_ENVELOPE}'"));
+        let fail_dir = tempfile::tempdir().unwrap();
+        let fail = stub_claude(fail_dir.path(), "echo 'Please run /login' >&2\nexit 1");
+        let slow_dir = tempfile::tempdir().unwrap();
+        let slow = stub_claude(slow_dir.path(), "sleep 30");
+        let missing = dir.path().join("missing-claude");
+        let run = |path: PathBuf, timeout| {
+            generate_with(
+                &db,
+                &runtime,
+                spec.clone(),
+                review_id,
+                EngineSelection::Cli(EngineKind::ClaudeCode, path),
+                timeout,
+            )
+        };
+
+        let mut original = run(success.clone(), GUIDE_TIMEOUT).unwrap();
+        for scenario in ["missing", "spawn", "failure", "timeout", "cancel"] {
+            let error = match scenario {
+                "missing" => run(missing.clone(), GUIDE_TIMEOUT).unwrap_err(),
+                "spawn" => run(dir.path().to_owned(), GUIDE_TIMEOUT).unwrap_err(),
+                "failure" => run(fail.clone(), GUIDE_TIMEOUT).unwrap_err(),
+                "timeout" => run(slow.clone(), Duration::from_millis(300)).unwrap_err(),
+                "cancel" => std::thread::scope(|scope| {
+                    let worker = scope.spawn(|| run(slow.clone(), Duration::from_secs(5)));
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    loop {
+                        let started = runtime
+                            .slot()
+                            .as_ref()
+                            .is_some_and(|job| job.child_slot().is_some());
+                        if started {
+                            break;
+                        }
+                        assert!(Instant::now() < deadline, "child did not start");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    assert!(cancel_guide(&runtime));
+                    worker.join().unwrap().unwrap_err()
+                }),
+                _ => unreachable!(),
+            };
+            match scenario {
+                "missing" => assert_eq!(error, EngineKind::ClaudeCode.missing_error()),
+                "spawn" => assert!(error.starts_with("Could not start"), "{error}"),
+                "failure" => assert_eq!(error, EngineKind::ClaudeCode.auth_error()),
+                "timeout" => assert!(error.contains("timed out"), "{error}"),
+                "cancel" => assert_eq!(error, CANCELLED_ERROR),
+                _ => unreachable!(),
+            }
+            assert!(!cancel_guide(&runtime), "{scenario} left a job running");
+            let saved = guide::find_guide_impl(
+                &db.lock().unwrap(),
+                review_id,
+                &spec.base,
+                &spec.head,
+                spec.mode,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(&saved).unwrap(),
+                serde_json::to_value(&original).unwrap(),
+                "{scenario} changed the saved guide"
+            );
+            let count: i64 = db
+                .lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM guides", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 1, "{scenario} saved an extra guide");
+            original = run(success.clone(), GUIDE_TIMEOUT).unwrap();
+            assert_eq!(original.model, "claude-sonnet-5");
+        }
     }
 
     #[test]

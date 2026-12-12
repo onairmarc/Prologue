@@ -90,7 +90,9 @@ impl GuardReason {
 fn is_generated_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     GENERATED_NAMES.contains(&name.as_str())
-        || GENERATED_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || GENERATED_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
 }
 
 /// Why a file's content is withheld from the prompt, or `None` to include
@@ -302,7 +304,10 @@ pub fn build_prompt(files: &[GuideFileInput]) -> GuidePrompt {
              omitted to fit size limits; the changed-file list is still complete."
         );
     }
-    GuidePrompt { text, truncated_files }
+    GuidePrompt {
+        text,
+        truncated_files,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -528,8 +533,7 @@ pub fn save_guide_impl(
     if crate::review::find_review(conn, guide.review_id)?.is_none() {
         return Err(format!("Review {} not found", guide.review_id));
     }
-    let fingerprint_json =
-        serde_json::to_string(&guide.fingerprints).map_err(|e| e.to_string())?;
+    let fingerprint_json = serde_json::to_string(&guide.fingerprints).map_err(|e| e.to_string())?;
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(db_err)?;
     {
@@ -537,7 +541,12 @@ pub fn save_guide_impl(
         conn.execute(
             "DELETE FROM guides
              WHERE review_id = ?1 AND base_ref = ?2 AND head_ref = ?3 AND mode = ?4",
-            (guide.review_id, &guide.base_ref, &guide.head_ref, guide.mode.as_str()),
+            (
+                guide.review_id,
+                &guide.base_ref,
+                &guide.head_ref,
+                guide.mode.as_str(),
+            ),
         )
         .map_err(db_err)?;
         conn.execute(
@@ -561,14 +570,26 @@ pub fn save_guide_impl(
             conn.execute(
                 "INSERT INTO guide_sections (guide_id, position, title, summary, files_json)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                (guide_id, position as i64, &section.title, &section.summary, &files_json),
+                (
+                    guide_id,
+                    position as i64,
+                    &section.title,
+                    &section.summary,
+                    &files_json,
+                ),
             )
             .map_err(db_err)?;
         }
     }
     tx.commit().map_err(db_err)?;
-    find_guide_impl(conn, guide.review_id, &guide.base_ref, &guide.head_ref, guide.mode)?
-        .ok_or_else(|| "Guide vanished after save".to_owned())
+    find_guide_impl(
+        conn,
+        guide.review_id,
+        &guide.base_ref,
+        &guide.head_ref,
+        guide.mode,
+    )?
+    .ok_or_else(|| "Guide vanished after save".to_owned())
 }
 
 /// The stored guide for one diff's coordinates, sections in order.
@@ -602,8 +623,17 @@ pub fn find_guide_impl(
         )
         .optional()
         .map_err(db_err)?;
-    let Some((id, review_id, base_ref, head_ref, mode, fingerprint_json, model, cost_usd, created_at)) =
-        row
+    let Some((
+        id,
+        review_id,
+        base_ref,
+        head_ref,
+        mode,
+        fingerprint_json,
+        model,
+        cost_usd,
+        created_at,
+    )) = row
     else {
         return Ok(None);
     };
@@ -618,7 +648,11 @@ pub fn find_guide_impl(
         .map_err(db_err)?;
     let sections = stmt
         .query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .map_err(db_err)?
         .collect::<Result<Vec<_>, _>>()
@@ -627,7 +661,11 @@ pub fn find_guide_impl(
         .map(|(title, summary, files_json)| {
             let files: Vec<String> = serde_json::from_str(&files_json)
                 .map_err(|e| format!("Corrupt guide section files: {e}"))?;
-            Ok(GuideSection { title, summary, files })
+            Ok(GuideSection {
+                title,
+                summary,
+                files,
+            })
         })
         .collect::<Result<Vec<_>, String>>()?;
 
@@ -686,7 +724,12 @@ mod tests {
             Some(GuardReason::Generated)
         );
         // Generated suffixes.
-        for path in ["app.min.js", "style.min.css", "bundle.js.map", "ui.test.tsx.snap"] {
+        for path in [
+            "app.min.js",
+            "style.min.css",
+            "bundle.js.map",
+            "ui.test.tsx.snap",
+        ] {
             assert_eq!(
                 guard_reason(&summary_file(path, 1, 1, false)),
                 Some(GuardReason::Generated),
@@ -694,8 +737,14 @@ mod tests {
             );
         }
         // A name that merely contains a lockfile name is not generated.
-        assert_eq!(guard_reason(&summary_file("cargo.lock.md", 1, 1, false)), None);
-        assert_eq!(guard_reason(&summary_file("src/main.rs", 10, 2, false)), None);
+        assert_eq!(
+            guard_reason(&summary_file("cargo.lock.md", 1, 1, false)),
+            None
+        );
+        assert_eq!(
+            guard_reason(&summary_file("src/main.rs", 10, 2, false)),
+            None
+        );
     }
 
     fn input(path: &str, patch: Option<&str>, guard: Option<GuardReason>) -> GuideFileInput {
@@ -719,7 +768,9 @@ mod tests {
         let prompt = build_prompt(&files);
         assert_eq!(prompt.truncated_files, 0);
         assert!(prompt.text.contains("M src/a.rs (+1/-1)"));
-        assert!(prompt.text.contains("M Cargo.lock (+1/-1) [generated — content omitted]"));
+        assert!(prompt
+            .text
+            .contains("M Cargo.lock (+1/-1) [generated — content omitted]"));
         assert!(prompt.text.contains("--- begin patch: src/a.rs ---"));
         assert!(prompt.text.contains("+new"));
         assert!(!prompt.text.contains("begin patch: Cargo.lock"));
@@ -732,7 +783,9 @@ mod tests {
         file.old_path = Some("src/old.rs".to_owned());
         file.status = FileStatus::Renamed;
         let prompt = build_prompt(&[file]);
-        assert!(prompt.text.contains("R src/new.rs (+1/-1) (renamed from src/old.rs)"));
+        assert!(prompt
+            .text
+            .contains("R src/new.rs (+1/-1) (renamed from src/old.rs)"));
     }
 
     #[test]
@@ -898,7 +951,11 @@ mod tests {
         assert!(patch.contains("@@"), "{patch}");
         assert!(patch.contains("+beta 6a"), "{patch}");
         assert!(patch.contains("-alpha 6"), "{patch}");
-        assert!(by_path("d.txt").patch.as_deref().unwrap().contains("-doomed one"));
+        assert!(by_path("d.txt")
+            .patch
+            .as_deref()
+            .unwrap()
+            .contains("-doomed one"));
         let lock = by_path("Cargo.lock");
         assert_eq!(lock.guard, Some(GuardReason::Generated));
         assert_eq!(lock.patch, None);
@@ -941,7 +998,10 @@ mod tests {
         let fixture = FixtureRepo::standard_review_fixture();
         let review_id = seeded_review(&conn, &fixture);
 
-        let sections = vec![section("Core", &["code.txt"]), section("Cleanup", &["d.txt"])];
+        let sections = vec![
+            section("Core", &["code.txt"]),
+            section("Cleanup", &["d.txt"]),
+        ];
         let saved = save_guide_impl(&conn, &new_guide(review_id), &sections).unwrap();
         assert_eq!(saved.review_id, review_id);
         assert_eq!(saved.mode, DiffMode::Committed);
@@ -955,9 +1015,11 @@ mod tests {
             find_guide_impl(&conn, review_id, "main", "feature", DiffMode::Committed).unwrap();
         assert_eq!(found.unwrap().sections, sections);
         // Other coordinates have no guide.
-        assert!(find_guide_impl(&conn, review_id, "main", "feature", DiffMode::All)
-            .unwrap()
-            .is_none());
+        assert!(
+            find_guide_impl(&conn, review_id, "main", "feature", DiffMode::All)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -967,8 +1029,12 @@ mod tests {
         let fixture = FixtureRepo::standard_review_fixture();
         let review_id = seeded_review(&conn, &fixture);
 
-        save_guide_impl(&conn, &new_guide(review_id), &[section("First", &["code.txt"])])
-            .unwrap();
+        save_guide_impl(
+            &conn,
+            &new_guide(review_id),
+            &[section("First", &["code.txt"])],
+        )
+        .unwrap();
         let second = save_guide_impl(
             &conn,
             &new_guide(review_id),
@@ -1030,8 +1096,8 @@ mod tests {
             response: sections_json(&[("Core change", &["code.txt", "invented.rs"])]),
             prompt: RefCell::new(None),
         };
-        let guide = generate_guide_impl(&conn, &engine, review_id, spec.mode, &summary, &inputs)
-            .unwrap();
+        let guide =
+            generate_guide_impl(&conn, &engine, review_id, spec.mode, &summary, &inputs).unwrap();
 
         // The prompt embedded the unguarded patch but not the lockfile's.
         let prompt = engine.prompt.borrow().clone().unwrap();
@@ -1056,10 +1122,14 @@ mod tests {
         for file in &summary.files {
             assert_eq!(guide.fingerprints[&file.path], file.fingerprint);
         }
-        assert!(
-            find_guide_impl(&conn, review_id, &summary.base_ref, &summary.head_ref, spec.mode)
-                .unwrap()
-                .is_some()
-        );
+        assert!(find_guide_impl(
+            &conn,
+            review_id,
+            &summary.base_ref,
+            &summary.head_ref,
+            spec.mode
+        )
+        .unwrap()
+        .is_some());
     }
 }

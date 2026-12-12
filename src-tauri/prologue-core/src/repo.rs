@@ -104,7 +104,8 @@ pub fn list_branches(repo_path: String) -> Result<BranchList, String> {
         .branches(None)
         .map_err(|e| format!("Failed to list branches: {}", e.message()))?;
     for entry in iter {
-        let (branch, kind) = entry.map_err(|e| format!("Failed to read branch: {}", e.message()))?;
+        let (branch, kind) =
+            entry.map_err(|e| format!("Failed to read branch: {}", e.message()))?;
         let Some(name) = branch.name().ok().flatten().map(str::to_owned) else {
             continue;
         };
@@ -206,7 +207,10 @@ impl RepoEventFilter {
 fn root_spellings(roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for root in roots {
-        for candidate in [Some(root.clone()), root.canonicalize().ok()].into_iter().flatten() {
+        for candidate in [Some(root.clone()), root.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
             if !out.contains(&candidate) {
                 out.push(candidate);
             }
@@ -262,7 +266,10 @@ mod tests {
         fixture.stage(&[".gitignore"]);
         fixture.commit("ignore build");
         fixture.write("build/out.txt", "ignored\n");
-        assert!(!list_branches(fixture.path()).unwrap().uncommitted, "ignored files do not count");
+        assert!(
+            !list_branches(fixture.path()).unwrap().uncommitted,
+            "ignored files do not count"
+        );
         fixture.write("drafts/new.txt", "draft\n");
         assert!(list_branches(fixture.path()).unwrap().uncommitted);
     }

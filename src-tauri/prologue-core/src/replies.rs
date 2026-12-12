@@ -76,7 +76,9 @@ pub fn parse_base64_payload(data: &str) -> Result<RepliesBlock, String> {
     let compact: String = data.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(compact)
-        .map_err(|e| format!("The --base64 data is not valid base64 ({e}) — was the line cut off?"))?;
+        .map_err(|e| {
+            format!("The --base64 data is not valid base64 ({e}) — was the line cut off?")
+        })?;
     let text = String::from_utf8(bytes)
         .map_err(|_| "The --base64 data does not decode to text".to_owned())?;
     serde_json::from_str(&text)
@@ -249,7 +251,10 @@ pub fn import_replies_impl(
             }
         };
         if root.review_id != review.id {
-            errors.push(format!("C{id}: belongs to review {}, not {}", root.review_id, review.id));
+            errors.push(format!(
+                "C{id}: belongs to review {}, not {}",
+                root.review_id, review.id
+            ));
             continue;
         }
         if !seen_roots.insert(root.id) {
@@ -261,7 +266,12 @@ pub fn import_replies_impl(
             errors.push(format!("C{}: empty reply body", root.id));
             continue;
         }
-        let commit_sha = match entry.sha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let commit_sha = match entry
+            .sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             None => None,
             Some(sha) => match resolve_sha(&repo, sha) {
                 Ok(full) => Some(full),
@@ -455,14 +465,18 @@ Revised:
     #[test]
     fn base64_payloads_decode_and_survive_shell_hostile_text() {
         use base64::Engine as _;
-        let json = "{\"review\": 3, \"replies\": [{\"id\": \"C1\", \"body\": \"it's `done` for $HOME\"}]}";
+        let json =
+            "{\"review\": 3, \"replies\": [{\"id\": \"C1\", \"body\": \"it's `done` for $HOME\"}]}";
         let encoded = base64::engine::general_purpose::STANDARD.encode(json);
         let parsed = parse_base64_payload(&encoded).unwrap();
         assert_eq!(parsed.review, Some(3));
         assert_eq!(parsed.replies[0].body, "it's `done` for $HOME");
         // A wrapped paste still decodes.
         let (a, b) = encoded.split_at(10);
-        assert_eq!(parse_base64_payload(&format!("{a}\n  {b}")).unwrap(), parsed);
+        assert_eq!(
+            parse_base64_payload(&format!("{a}\n  {b}")).unwrap(),
+            parsed
+        );
         // A cut-off line is reported, not half-imported.
         let err = parse_base64_payload(&encoded[..encoded.len() - 5]).unwrap_err();
         assert!(err.contains("--base64 data"), "{err}");
@@ -493,9 +507,14 @@ Revised:
         let dir = tempfile::tempdir().unwrap();
         let conn = test_db(&dir);
         let fixture = FixtureRepo::standard_review_fixture();
-        let review =
-            open_review_impl(&conn, &fixture.path(), "feature", "main", DiffMode::Committed)
-                .unwrap();
+        let review = open_review_impl(
+            &conn,
+            &fixture.path(),
+            "feature",
+            "main",
+            DiffMode::Committed,
+        )
+        .unwrap();
         let root = |body: &str| {
             create_comment_impl(
                 &conn,
@@ -517,11 +536,20 @@ Revised:
         };
         let c1 = root("rename this");
         let c2 = root("needs a test");
-        Setup { _dir: dir, conn, fixture, review, c1, c2 }
+        Setup {
+            _dir: dir,
+            conn,
+            fixture,
+            review,
+            c1,
+            c2,
+        }
     }
 
     fn replies_json(review: i64, entries: &str) -> RepliesBlock {
-        block(&format!("```prologue-replies\n{{\"review\": {review}, \"replies\": [{entries}]}}\n```\n"))
+        block(&format!(
+            "```prologue-replies\n{{\"review\": {review}, \"replies\": [{entries}]}}\n```\n"
+        ))
     }
 
     #[test]
@@ -543,9 +571,11 @@ Revised:
         assert_eq!(dry.replies[0].reply_id, None);
         assert_eq!(dry.unanswered, vec![s.c2.id]);
         let count = |conn: &Connection| -> i64 {
-            conn.query_row("SELECT COUNT(*) FROM comments WHERE parent_id IS NOT NULL", [], |r| {
-                r.get(0)
-            })
+            conn.query_row(
+                "SELECT COUNT(*) FROM comments WHERE parent_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
             .unwrap()
         };
         assert_eq!(count(&s.conn), 0, "a dry run writes nothing");
@@ -568,10 +598,19 @@ Revised:
     #[test]
     fn replies_without_a_sha_stamp_the_review_head() {
         let s = setup();
-        let b = replies_json(s.review.id, &format!("{{\"id\": {}, \"body\": \"no change\"}}", s.c2.id));
+        let b = replies_json(
+            s.review.id,
+            &format!("{{\"id\": {}, \"body\": \"no change\"}}", s.c2.id),
+        );
         let report = import_replies_impl(&s.conn, &s.review, &b, "agent", false).unwrap();
         let reply = get_comment(&s.conn, report.replies[0].reply_id.unwrap()).unwrap();
-        let head = s.fixture.repo.revparse_single("feature").unwrap().id().to_string();
+        let head = s
+            .fixture
+            .repo
+            .revparse_single("feature")
+            .unwrap()
+            .id()
+            .to_string();
         assert_eq!(reply.commit_sha, head);
     }
 
@@ -593,13 +632,20 @@ Revised:
         // Ref names are refused: the field records a commit, nothing else.
         let b = replies_json(
             s.review.id,
-            &format!("{{\"id\": {}, \"body\": \"x\", \"sha\": \"main\"}}", s.c1.id),
+            &format!(
+                "{{\"id\": {}, \"body\": \"x\", \"sha\": \"main\"}}",
+                s.c1.id
+            ),
         );
         let err = import_replies_impl(&s.conn, &s.review, &b, "agent", false).unwrap_err();
         assert!(err.contains("'main' is not a commit SHA"), "{err}");
         let replies: i64 = s
             .conn
-            .query_row("SELECT COUNT(*) FROM comments WHERE parent_id IS NOT NULL", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM comments WHERE parent_id IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(replies, 0, "nothing is written when any entry is invalid");
     }
@@ -610,13 +656,19 @@ Revised:
         // Two entries for one thread.
         let b = replies_json(
             s.review.id,
-            &format!("{{\"id\": {0}, \"body\": \"a\"}}, {{\"id\": {0}, \"body\": \"b\"}}", s.c1.id),
+            &format!(
+                "{{\"id\": {0}, \"body\": \"a\"}}, {{\"id\": {0}, \"body\": \"b\"}}",
+                s.c1.id
+            ),
         );
         let err = import_replies_impl(&s.conn, &s.review, &b, "agent", false).unwrap_err();
         assert!(err.contains("more than one reply"), "{err}");
 
         // A block stating another review.
-        let b = replies_json(s.review.id + 1, &format!("{{\"id\": {}, \"body\": \"a\"}}", s.c1.id));
+        let b = replies_json(
+            s.review.id + 1,
+            &format!("{{\"id\": {}, \"body\": \"a\"}}", s.c1.id),
+        );
         let err = import_replies_impl(&s.conn, &s.review, &b, "agent", false).unwrap_err();
         assert!(err.contains("is for review"), "{err}");
 

@@ -2,7 +2,7 @@ import { useContext, useRef, useState, useSyncExternalStore } from "react";
 import { AmpSentContext } from "./useAmpSend";
 import type { Comment, CommentState } from "../types";
 import { errorText } from "../ipc";
-import { isTauri } from "../platform";
+import { isTauri, isWindowsDesktop } from "../platform";
 import { getWebViewer, subscribeWebViewer } from "../web";
 
 /**
@@ -132,7 +132,7 @@ export function CommentComposer({
         <button type="button" className="composer-cancel" onClick={cancel}>
           Cancel
         </button>
-        <span className="composer-hint">⌘↩ to submit</span>
+        <span className="composer-hint">{isWindowsDesktop() ? "Ctrl+↩" : "⌘↩"} to submit</span>
       </div>
     </div>
   );
